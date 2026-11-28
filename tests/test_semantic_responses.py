@@ -1,0 +1,828 @@
+"""Focused contracts for the private strict-response parsing boundary."""
+
+import json
+from dataclasses import FrozenInstanceError, fields
+from datetime import datetime, timezone
+from decimal import ROUND_UP, InvalidOperation, localcontext
+from fractions import Fraction
+
+import pytest
+
+from expense_approval import semantic_responses as responses
+from expense_approval.claim_store import insert_initial_claim
+from expense_approval.database import (
+    connect_database,
+    initialize_database,
+    write_transaction,
+)
+from expense_approval.semantic_requests import (
+    ConstructedRequest,
+    build_semantic_request,
+)
+
+
+def assert_failure(text, kind, reason):
+    with pytest.raises(responses.ResponseInterpretationError) as caught:
+        responses._parse_response_json(text)
+    error = caught.value
+    assert error.kind == kind
+    assert error.reason == reason
+    assert error.args == (f"{kind}: {reason}",)
+    assert error.__suppress_context__
+    assert error.__cause__ is None
+    return error
+
+
+@pytest.mark.parametrize(
+    "kind,reasons",
+    [
+        ("MISSING", ["MISSING_RESPONSE"]),
+        (
+            "INVALID",
+            [
+                "INVALID_JSON",
+                "DUPLICATE_KEY",
+                "INVALID_TEXT_ENCODING",
+                "INVALID_STRUCTURE",
+                "MISSING_FIELD",
+                "INVALID_FIELD_TYPE",
+                "ERROR_PAYLOAD",
+                "INVALID_NUMBER",
+                "INCOMPLETE_DISTRIBUTION",
+                "INVALID_DISTRIBUTION_TOTAL",
+                "SELECTED_LABEL_NOT_MAXIMUM",
+            ],
+        ),
+        (
+            "UNSUPPORTED",
+            [
+                "QUESTION_SET_MISMATCH",
+                "ANSWER_KIND_UNSUPPORTED",
+                "LABEL_SET_UNSUPPORTED",
+                "MODEL_MISMATCH",
+                "NUMBER_REPRESENTATION_UNSUPPORTED",
+            ],
+        ),
+    ],
+)
+def test_finalized_error_codes(kind, reasons):
+    for reason in reasons:
+        error = responses.ResponseInterpretationError(kind=kind, reason=reason)
+        assert isinstance(error, ValueError)
+        assert (error.kind, error.reason) == (kind, reason)
+        assert str(error) == f"{kind}: {reason}"
+
+
+@pytest.mark.parametrize(
+    "kind,reason,exception",
+    [
+        (None, "INVALID_JSON", TypeError),
+        ("INVALID", 1, TypeError),
+        ("secret-kind", "INVALID_JSON", ValueError),
+        ("INVALID", "secret-reason", ValueError),
+        ("MISSING", "INVALID_JSON", ValueError),
+        ("UNSUPPORTED", "QUESTION_REVISION_MISMATCH", ValueError),
+    ],
+)
+def test_error_constructor_rejects_unapproved_pairs_safely(kind, reason, exception):
+    with pytest.raises(exception) as caught:
+        responses.ResponseInterpretationError(kind=kind, reason=reason)
+    assert "secret" not in str(caught.value)
+
+
+@pytest.mark.parametrize("text", [None, "", " ", "\t\r\n "])
+def test_missing_material(text):
+    assert_failure(text, "MISSING", "MISSING_RESPONSE")
+
+
+class StringSubclass(str):
+    pass
+
+
+@pytest.mark.parametrize("value", [{}, b"{}", 1, True, StringSubclass("")])
+def test_programmer_response_type_precedes_missing_detection(value):
+    with pytest.raises(TypeError):
+        responses._parse_response_json(value)
+
+
+@pytest.mark.parametrize(
+    "text", ["null", "[]", '["text"]', "true", '"text"', "0", "1e999999999"]
+)
+def test_nonobject_roots_are_invalid_not_missing(text):
+    assert_failure(text, "INVALID", "INVALID_STRUCTURE")
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["{", '{"x":1,}', "{} trailing", "{}\x00", "\ufeff{}", "\u00a0"],
+)
+def test_malformed_json(text):
+    assert_failure(text, "INVALID", "INVALID_JSON")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"x":1,"x":2}',
+        '{"outer":{"x":1,"x":2}}',
+        '{"outer":[{"x":1,"x":2}]}',
+        r'{"x":1,"\u0078":2}',
+    ],
+)
+def test_duplicate_decoded_members_everywhere(text):
+    assert_failure(text, "INVALID", "DUPLICATE_KEY")
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_nonstandard_constants_in_metadata_are_invalid(constant):
+    assert_failure('{"metadata":' + constant + "}", "INVALID", "INVALID_JSON")
+
+
+def test_numeric_tokens_are_exact_and_never_converted():
+    tokens = [
+        "0",
+        "-0",
+        "1.2300",
+        "1E+0003",
+        "1e1000000000",
+        "1e-1000000000",
+        "0e-1000000000",
+        "9" * 5000,
+    ]
+    text = '{"numbers":[' + ",".join(tokens) + '],"string":"1.2300"}'
+    parsed = responses._parse_response_json(text)
+    assert [number.text for number in parsed["numbers"]] == tokens
+    assert all(type(number) is responses._JSONNumber for number in parsed["numbers"])
+    assert parsed["string"] == "1.2300"
+    assert type(parsed["string"]) is str
+    assert parsed["numbers"][2] != parsed["string"]
+    assert tokens[-1] not in repr(parsed["numbers"][-1])
+
+
+@pytest.mark.parametrize("text", ['{"x":"\ud800"}', '{"\udfff":1}'])
+def test_invalid_source_encoding(text):
+    assert_failure(text, "INVALID", "INVALID_TEXT_ENCODING")
+
+
+@pytest.mark.parametrize(
+    "text", [r'{"x":"\ud800"}', r'{"\udfff":1}', r'{"x":["\ud800"]}']
+)
+def test_invalid_decoded_text_and_keys(text):
+    assert_failure(text, "INVALID", "INVALID_TEXT_ENCODING")
+
+
+def test_valid_text_and_detached_private_containers():
+    text = ' \n{"x":" हिन्दी 😀 ","nested":[{"x":"same name allowed"}]}\t'
+    first = responses._parse_response_json(text)
+    assert first["x"] == " हिन्दी 😀 "
+    assert responses._parse_response_json(r'{"x":"\ud83d\ude00"}')["x"] == "😀"
+    first["nested"][0]["x"] = "changed"
+    assert responses._parse_response_json(text)["nested"][0]["x"] == "same name allowed"
+
+
+@pytest.mark.parametrize("payload", ["false", "0", '""', "[]", "{}"])
+def test_every_nonnull_error_payload_is_rejected(payload):
+    assert_failure('{"error":' + payload + "}", "INVALID", "ERROR_PAYLOAD")
+
+
+def test_null_error_and_empty_object_are_accepted_only_at_parsing_boundary():
+    assert responses._parse_response_json("{}") == {}
+    assert responses._parse_response_json('{"error":null}') == {"error": None}
+
+
+@pytest.mark.parametrize(
+    "text,reason",
+    [
+        ("{invalid\ud800", "INVALID_TEXT_ENCODING"),
+        (r'{"x":"\ud800","x":2}', "DUPLICATE_KEY"),
+        (r'"\ud800"', "INVALID_TEXT_ENCODING"),
+        (r'{"error":true,"metadata":"\ud800"}', "INVALID_TEXT_ENCODING"),
+        ('{"error":true,"x":1,"x":2}', "DUPLICATE_KEY"),
+        ('{"x":1,"x":2} trailing', "DUPLICATE_KEY"),
+        ('{"x":1,"x":2,"later":NaN}', "INVALID_JSON"),
+    ],
+)
+def test_representative_failure_precedence(text, reason):
+    assert_failure(text, "INVALID", reason)
+
+
+def test_single_parse_and_safe_parser_diagnostics(monkeypatch):
+    original_loads = responses.json.loads
+    calls = []
+
+    def tracked_loads(text, **kwargs):
+        calls.append(text)
+        return original_loads(text, **kwargs)
+
+    monkeypatch.setattr(responses.json, "loads", tracked_loads)
+    text = '{"private-employee-text":}'
+    error = assert_failure(text, "INVALID", "INVALID_JSON")
+    assert calls == [text]
+    assert "private-employee-text" not in str(error)
+    assert "private-employee-text" not in repr(error)
+    assert not hasattr(error, "doc")
+
+
+def test_parser_recursion_failure_is_controlled(monkeypatch):
+    def fail(*args, **kwargs):
+        raise RecursionError("private parser details")
+
+    monkeypatch.setattr(responses.json, "loads", fail)
+    assert_failure("{}", "INVALID", "INVALID_JSON")
+
+
+def test_decoded_text_walk_does_not_add_recursion_failure(monkeypatch):
+    nested = "valid text"
+    for _ in range(3000):
+        nested = [nested]
+    parsed = {"metadata": nested}
+    monkeypatch.setattr(responses.json, "loads", lambda *args, **kwargs: parsed)
+    assert responses._parse_response_json("{}") is parsed
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        MemoryError(),
+        RuntimeError("unexpected"),
+        ValueError("unexpected"),
+        TypeError("unexpected"),
+        KeyboardInterrupt(),
+        SystemExit(),
+    ],
+)
+def test_unexpected_and_resource_failures_propagate(monkeypatch, failure):
+    def fail(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(responses.json, "loads", fail)
+    with pytest.raises(type(failure)) as caught:
+        responses._parse_response_json("{}")
+    assert caught.value is failure
+
+
+@pytest.fixture(scope="module")
+def request_contexts(tmp_path_factory):
+    path = tmp_path_factory.mktemp("response-contexts") / "claims.sqlite3"
+    initialize_database(path)
+    with connect_database(path) as connection:
+        with write_transaction(connection):
+            claim_id = insert_initial_claim(
+                connection,
+                raw_input={
+                    "employee_id": "emp",
+                    "merchant_name": "shop",
+                    "invoice_number": "invoice",
+                    "invoice_date": "2026-10-01",
+                    "invoice_item_name": "Running shoes",
+                    "invoice_item_amount": "100",
+                    "reimbursement_category": "WELLNESS",
+                    "requested_reimbursement": "100",
+                    "employee_justification": "For running",
+                },
+                submitted_at=datetime(2026, 10, 31, tzinfo=timezone.utc),
+            )
+        return {
+            kind: build_semantic_request(
+                connection, claim_id=claim_id, question_kind=kind
+            )
+            for kind in ("J1", "J2")
+        }
+
+
+@pytest.fixture
+def request_context(request_contexts):
+    return request_contexts["J1"]
+
+
+def response_body(request):
+    labels = [label for label, _ in request.criteria]
+    return {
+        "model": request.model_version,
+        "answers": {
+            request.question_name: {
+                "type": "choice",
+                "choice": labels[0],
+                "confidence": 0.9,
+                "probabilities": {
+                    label: 1 if index == 0 else 0 for index, label in enumerate(labels)
+                },
+            }
+        },
+    }
+
+
+@pytest.fixture
+def body(request_context):
+    return response_body(request_context)
+
+
+def assert_fields_failure(request, body, kind, reason):
+    with pytest.raises(responses.ResponseInterpretationError) as caught:
+        responses._validate_response_fields(
+            request=request, response_json=json.dumps(body)
+        )
+    assert (caught.value.kind, caught.value.reason) == (kind, reason)
+
+
+@pytest.mark.parametrize("kind", ["J1", "J2"])
+def test_compatible_request_context_and_probability_order(request_contexts, kind):
+    request = request_contexts[kind]
+    snapshot = request.input_snapshot_json
+    body = response_body(request)
+    answer = body["answers"][request.question_name]
+    answer["probabilities"] = dict(reversed(list(answer["probabilities"].items())))
+    text = json.dumps(body)
+    result = responses._validate_response_fields(request=request, response_json=text)
+    assert result.response_model == request.model_version
+    assert result.chosen_label == request.criteria[0][0]
+    assert result.confidence.text == "0.9"
+    assert tuple(label for label, _ in result.probabilities) == tuple(
+        label for label, _ in request.criteria
+    )
+    assert tuple(value.text for _, value in result.probabilities) == (
+        "1",
+        *("0" for _ in request.criteria[1:]),
+    )
+    assert request.input_snapshot_json == snapshot
+    assert json.dumps(body) == text
+
+
+@pytest.mark.parametrize("invalid_request", [None, {}, object()])
+def test_request_type_validation_precedes_parsing(monkeypatch, invalid_request):
+    def fail(*args, **kwargs):
+        raise AssertionError("parser must not be called")
+
+    monkeypatch.setattr(responses, "_parse_response_json", fail)
+    with pytest.raises(TypeError, match="ConstructedRequest"):
+        responses._validate_response_fields(request=invalid_request, response_json=None)
+
+
+def test_request_subclass_is_rejected(request_context):
+    class RequestSubclass(ConstructedRequest):
+        pass
+
+    subclass = RequestSubclass(
+        **{
+            field.name: getattr(request_context, field.name)
+            for field in fields(request_context)
+            if field.init
+        }
+    )
+    with pytest.raises(TypeError, match="ConstructedRequest"):
+        responses._validate_response_fields(request=subclass, response_json="{")
+
+
+@pytest.mark.parametrize("name", ["model", "answers"])
+def test_missing_root_fields(request_context, body, name):
+    del body[name]
+    assert_fields_failure(request_context, body, "INVALID", "MISSING_FIELD")
+
+
+@pytest.mark.parametrize(
+    "name,value",
+    [("model", None), ("model", 1), ("model", []), ("answers", None), ("answers", [])],
+)
+def test_wrong_root_field_types(request_context, body, name, value):
+    body[name] = value
+    assert_fields_failure(request_context, body, "INVALID", "INVALID_FIELD_TYPE")
+
+
+def test_empty_answer_mapping(request_context, body):
+    body["answers"] = {}
+    assert_fields_failure(request_context, body, "INVALID", "MISSING_FIELD")
+
+
+@pytest.mark.parametrize("keep_expected", [False, True])
+def test_wrong_and_extra_answer_names(request_context, body, keep_expected):
+    answer = body["answers"][request_context.question_name]
+    body["answers"] = {"private-unexpected-question": answer}
+    if keep_expected:
+        body["answers"][request_context.question_name] = answer
+    assert_fields_failure(request_context, body, "UNSUPPORTED", "QUESTION_SET_MISMATCH")
+
+
+@pytest.mark.parametrize("value", [None, [], "answer"])
+def test_nonobject_answer(request_context, body, value):
+    body["answers"][request_context.question_name] = value
+    assert_fields_failure(request_context, body, "INVALID", "INVALID_FIELD_TYPE")
+
+
+@pytest.mark.parametrize("name", ["type", "choice", "confidence", "probabilities"])
+def test_missing_answer_fields(request_context, body, name):
+    del body["answers"][request_context.question_name][name]
+    assert_fields_failure(request_context, body, "INVALID", "MISSING_FIELD")
+
+
+@pytest.mark.parametrize(
+    "name,value,reason",
+    [
+        ("type", None, "INVALID_FIELD_TYPE"),
+        ("choice", 1, "INVALID_FIELD_TYPE"),
+        ("confidence", "0.9", "INVALID_NUMBER"),
+        ("confidence", True, "INVALID_NUMBER"),
+        ("confidence", None, "INVALID_NUMBER"),
+        ("probabilities", [], "INVALID_FIELD_TYPE"),
+    ],
+)
+def test_wrong_answer_field_types(request_context, body, name, value, reason):
+    body["answers"][request_context.question_name][name] = value
+    assert_fields_failure(request_context, body, "INVALID", reason)
+
+
+@pytest.mark.parametrize("value", ["typesafe/jev-1.14", "other-model", ""])
+def test_exact_root_model_required(request_context, body, value):
+    body["model"] = value
+    assert_fields_failure(request_context, body, "UNSUPPORTED", "MODEL_MISMATCH")
+
+
+@pytest.mark.parametrize("value", ["noul", "score", "future-kind", "Choice"])
+def test_explicit_choice_kind_required(request_context, body, value):
+    body["answers"][request_context.question_name]["type"] = value
+    assert_fields_failure(
+        request_context, body, "UNSUPPORTED", "ANSWER_KIND_UNSUPPORTED"
+    )
+
+
+def test_unrecognized_selected_label(request_context, body):
+    body["answers"][request_context.question_name]["choice"] = "private-unknown-label"
+    assert_fields_failure(request_context, body, "UNSUPPORTED", "LABEL_SET_UNSUPPORTED")
+
+
+def test_missing_probability_label(request_context, body):
+    del body["answers"][request_context.question_name]["probabilities"]["OTHER"]
+    assert_fields_failure(request_context, body, "INVALID", "INCOMPLETE_DISTRIBUTION")
+
+
+def test_unexpected_probability_label(request_context, body):
+    body["answers"][request_context.question_name]["probabilities"]["unknown"] = None
+    assert_fields_failure(request_context, body, "UNSUPPORTED", "LABEL_SET_UNSUPPORTED")
+
+
+@pytest.mark.parametrize("value", ["conflicting", None, True, 123, [], {"other": 1}])
+def test_optional_metadata_remains_uninterpreted(request_context, body, value):
+    answer = body["answers"][request_context.question_name]
+    body["question_revision"] = value
+    answer["question_revision"] = value
+    answer["model"] = value
+    result = responses._validate_response_fields(
+        request=request_context, response_json=json.dumps(body)
+    )
+    assert result.response_model == request_context.model_version
+
+
+@pytest.mark.parametrize(
+    "metadata,reason",
+    [(r'"\ud800"', "INVALID_TEXT_ENCODING"), ('{"x":1,"x":2}', "DUPLICATE_KEY")],
+)
+def test_uninterpreted_metadata_still_gets_global_parser_checks(
+    request_context, body, metadata, reason
+):
+    body["question_revision"] = "METADATA_TOKEN"
+    text = json.dumps(body).replace('"METADATA_TOKEN"', metadata)
+    with pytest.raises(responses.ResponseInterpretationError) as caught:
+        responses._validate_response_fields(request=request_context, response_json=text)
+    assert (caught.value.kind, caught.value.reason) == ("INVALID", reason)
+
+
+@pytest.mark.parametrize("value", [None, True, "0.5", [], {}, -1, 2])
+def test_probability_numeric_validation_is_deferred(request_context, body, value):
+    label = request_context.criteria[0][0]
+    body["answers"][request_context.question_name]["probabilities"][label] = value
+    result = responses._validate_response_fields(
+        request=request_context, response_json=json.dumps(body)
+    )
+    returned = dict(result.probabilities)[label]
+    if type(value) is int:
+        assert type(returned) is responses._JSONNumber
+        assert returned.text == str(value)
+    else:
+        assert returned == value
+        assert type(returned) is type(value)
+
+
+def test_extreme_tokens_and_out_of_range_confidence_remain_unconverted(
+    request_context, body
+):
+    answer = body["answers"][request_context.question_name]
+    answer["confidence"] = "CONFIDENCE_TOKEN"
+    answer["probabilities"][request_context.criteria[0][0]] = "PROBABILITY_TOKEN"
+    text = json.dumps(body).replace('"CONFIDENCE_TOKEN"', "1e-1000000000")
+    text = text.replace('"PROBABILITY_TOKEN"', "9" * 5000)
+    result = responses._validate_response_fields(
+        request=request_context, response_json=text
+    )
+    assert result.confidence.text == "1e-1000000000"
+    assert result.probabilities[0][1].text == "9" * 5000
+    answer["confidence"] = -1
+    result = responses._validate_response_fields(
+        request=request_context, response_json=json.dumps(body)
+    )
+    assert result.confidence.text == "-1"
+
+
+@pytest.mark.parametrize(
+    "case,kind,reason",
+    [
+        ("root-order", "INVALID", "INVALID_FIELD_TYPE"),
+        ("answer-order", "INVALID", "INVALID_FIELD_TYPE"),
+        ("confidence-before-probabilities", "INVALID", "INVALID_NUMBER"),
+        ("field-before-model", "INVALID", "MISSING_FIELD"),
+        ("model-before-kind", "UNSUPPORTED", "MODEL_MISMATCH"),
+        ("selected-before-completeness", "UNSUPPORTED", "LABEL_SET_UNSUPPORTED"),
+        ("unexpected-before-missing-label", "UNSUPPORTED", "LABEL_SET_UNSUPPORTED"),
+    ],
+)
+def test_field_validation_precedence(request_context, body, case, kind, reason):
+    answer = body["answers"][request_context.question_name]
+    if case == "root-order":
+        body["model"] = None
+        del body["answers"]
+    elif case == "answer-order":
+        answer["type"] = None
+        del answer["choice"]
+    elif case == "confidence-before-probabilities":
+        answer["confidence"] = False
+        del answer["probabilities"]
+    elif case == "field-before-model":
+        body["model"] = "wrong"
+        del answer["confidence"]
+    elif case == "model-before-kind":
+        body["model"] = "wrong"
+        answer["type"] = "noul"
+    elif case == "selected-before-completeness":
+        answer["choice"] = "unknown"
+        answer["probabilities"] = {}
+    else:
+        answer["probabilities"] = {"unknown": None}
+    assert_fields_failure(request_context, body, kind, reason)
+
+
+def number_token(text):
+    return responses._parse_response_json('{"value":' + text + "}")["value"]
+
+
+def assert_number_failure(value, kind, reason):
+    with pytest.raises(responses.ResponseInterpretationError) as caught:
+        responses._convert_unit_number(value)
+    assert (caught.value.kind, caught.value.reason) == (kind, reason)
+
+
+@pytest.mark.parametrize(
+    "token,expected",
+    [
+        ("0", Fraction(0)),
+        ("-0", Fraction(0)),
+        ("1", Fraction(1)),
+        ("0.125", Fraction(1, 8)),
+        ("12.5e-2", Fraction(1, 8)),
+        ("1e-64", Fraction(1, 10**64)),
+        ("0e+64", Fraction(0)),
+        ("0e-64", Fraction(0)),
+        ("0e+" + "0" * 125, Fraction(0)),
+        ("1e-" + "0" * 123 + "64", Fraction(1, 10**64)),
+        ("1." + "0" * 63, Fraction(1)),
+        ("0." + "1" * 63, Fraction(int("1" * 63), 10**63)),
+    ],
+)
+def test_exact_numbers_and_inclusive_representation_boundaries(token, expected):
+    assert responses._convert_unit_number(number_token(token)) == expected
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "0e+" + "0" * 126,
+        "1e-" + "0" * 124 + "64",
+        "1." + "0" * 64,
+        "9" * 65,
+        "0e+65",
+        "0e-65",
+        "1e1000000000",
+        "1e-1000000000",
+        "0e-1000000000",
+    ],
+)
+def test_representation_rejection_precedes_all_conversion(monkeypatch, token):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("conversion must not occur")
+
+    monkeypatch.setattr(responses, "Decimal", forbidden)
+    monkeypatch.setattr(responses, "Fraction", forbidden)
+    assert_number_failure(
+        number_token(token), "UNSUPPORTED", "NUMBER_REPRESENTATION_UNSUPPORTED"
+    )
+
+
+@pytest.mark.parametrize("token", ["2", "-0.1", "1e64", "-1e64"])
+def test_range_rejection_precedes_fraction_conversion(monkeypatch, token):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Fraction conversion must not occur")
+
+    monkeypatch.setattr(responses, "Fraction", forbidden)
+    assert_number_failure(number_token(token), "INVALID", "INVALID_NUMBER")
+
+
+@pytest.mark.parametrize("value", ["0.5", True, None, [], {}, 1, 0.5])
+def test_only_private_number_tokens_are_converted(value):
+    assert_number_failure(value, "INVALID", "INVALID_NUMBER")
+
+
+def test_conversion_ignores_decimal_arithmetic_context():
+    token = number_token("0.1234567890123456789")
+    with localcontext() as context:
+        context.prec = 1
+        context.rounding = ROUND_UP
+        context.Emax = 2
+        context.Emin = -2
+        for signal in context.traps:
+            context.traps[signal] = True
+        context.clear_flags()
+        assert responses._convert_unit_number(token) == Fraction(
+            1234567890123456789, 10**19
+        )
+        assert responses._convert_unit_number(number_token("1e-64")) == Fraction(
+            1, 10**64
+        )
+        assert not any(context.flags.values())
+
+
+@pytest.mark.parametrize(
+    "stage,failure",
+    [
+        ("Decimal", InvalidOperation()),
+        ("Decimal", ValueError("unexpected")),
+        ("Decimal", MemoryError()),
+        ("Fraction", RuntimeError("unexpected")),
+        ("Fraction", MemoryError()),
+        ("Fraction", KeyboardInterrupt()),
+        ("Fraction", SystemExit()),
+    ],
+)
+def test_unexpected_numeric_conversion_failures_propagate(monkeypatch, stage, failure):
+    def fail(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(responses, stage, fail)
+    with pytest.raises(type(failure)) as caught:
+        responses._convert_unit_number(number_token("0.5"))
+    assert caught.value is failure
+
+
+def numeric_response_text(
+    request, *, probability_tokens=None, confidence="0.9", selected_label=None
+):
+    body = response_body(request)
+    answer = body["answers"][request.question_name]
+    if probability_tokens is None:
+        probability_tokens = [
+            (label, "1" if index == 0 else "0")
+            for index, (label, _) in enumerate(request.criteria)
+        ]
+    if selected_label is not None:
+        answer["choice"] = selected_label
+    answer["confidence"] = "CONFIDENCE_NUMBER"
+    answer["probabilities"] = {
+        label: f"PROBABILITY_{index}"
+        for index, (label, _) in enumerate(probability_tokens)
+    }
+    text = json.dumps(body).replace('"CONFIDENCE_NUMBER"', confidence)
+    for index, (_, token) in enumerate(probability_tokens):
+        text = text.replace(json.dumps(f"PROBABILITY_{index}"), token)
+    return text
+
+
+def probability_pairs(request, first, second):
+    tokens = [first, second, *("0" for _ in request.criteria[2:])]
+    return [(label, token) for (label, _), token in zip(request.criteria, tokens)]
+
+
+@pytest.mark.parametrize("kind", ["J1", "J2"])
+def test_private_validated_response_is_exact_detached_and_immutable(
+    request_contexts, kind
+):
+    request = request_contexts[kind]
+    snapshot = request.input_snapshot_json
+    text = numeric_response_text(request, confidence="0.1234567890123456789")
+    original_text = text
+    result = responses._validate_response(request=request, response_json=text)
+    assert result.response_model == request.model_version
+    assert result.chosen_label == request.criteria[0][0]
+    assert result.confidence == Fraction(1234567890123456789, 10**19)
+    assert type(result.probabilities) is tuple
+    assert all(
+        type(pair) is tuple and type(pair[1]) is Fraction
+        for pair in result.probabilities
+    )
+    assert result.probabilities[0][1] == 1
+    assert request.input_snapshot_json == snapshot
+    assert text == original_text
+    with pytest.raises(FrozenInstanceError):
+        result.chosen_label = "changed"
+    with pytest.raises(TypeError):
+        result.probabilities[0][1] = Fraction(0)
+
+
+@pytest.mark.parametrize(
+    "first,second,total",
+    [
+        ("1", "0", Fraction(1)),
+        ("0.99", "0", Fraction(99, 100)),
+        ("1", "0.01", Fraction(101, 100)),
+        ("0.5", "0.5", Fraction(1)),
+    ],
+)
+def test_distribution_boundaries_and_ties_preserve_values(
+    request_context, first, second, total
+):
+    text = numeric_response_text(
+        request_context,
+        confidence="0.1",
+        probability_tokens=probability_pairs(request_context, first, second),
+    )
+    result = responses._validate_response(request=request_context, response_json=text)
+    assert result.confidence == Fraction(1, 10)
+    assert result.probabilities[0][1] == Fraction(first)
+    assert result.probabilities[1][1] == Fraction(second)
+    assert sum(value for _, value in result.probabilities) == total
+
+
+def test_selected_maximum_need_not_be_first_criterion(request_context):
+    text = numeric_response_text(
+        request_context,
+        probability_tokens=probability_pairs(request_context, "0.3", "0.7"),
+        selected_label=request_context.criteria[1][0],
+    )
+    result = responses._validate_response(request=request_context, response_json=text)
+    assert result.chosen_label == request_context.criteria[1][0]
+
+
+@pytest.mark.parametrize(
+    "first,second,reason",
+    [
+        ("0.98999999999999999999", "0", "INVALID_DISTRIBUTION_TOTAL"),
+        ("1", "0.01000000000000000001", "INVALID_DISTRIBUTION_TOTAL"),
+        ("0.4", "0.6", "SELECTED_LABEL_NOT_MAXIMUM"),
+        ("0.1", "0.8", "INVALID_DISTRIBUTION_TOTAL"),
+    ],
+)
+def test_distribution_rejections_and_total_before_winner(
+    request_context, first, second, reason
+):
+    text = numeric_response_text(
+        request_context,
+        probability_tokens=probability_pairs(request_context, first, second),
+    )
+    with pytest.raises(responses.ResponseInterpretationError) as caught:
+        responses._validate_response(request=request_context, response_json=text)
+    assert (caught.value.kind, caught.value.reason) == ("INVALID", reason)
+
+
+@pytest.mark.parametrize(
+    "confidence,first,second,kind,reason",
+    [
+        ("-1", "1e-1000000000", "0", "INVALID", "INVALID_NUMBER"),
+        ("0.9", "2", "1e-1000000000", "INVALID", "INVALID_NUMBER"),
+        (
+            "0.9",
+            "1e-1000000000",
+            "2",
+            "UNSUPPORTED",
+            "NUMBER_REPRESENTATION_UNSUPPORTED",
+        ),
+        ("0.9", "0", '"0.5"', "INVALID", "INVALID_NUMBER"),
+    ],
+)
+def test_numeric_order_precedes_totals_and_ignores_json_order(
+    request_context, confidence, first, second, kind, reason
+):
+    text = numeric_response_text(
+        request_context,
+        confidence=confidence,
+        probability_tokens=list(
+            reversed(probability_pairs(request_context, first, second))
+        ),
+    )
+    with pytest.raises(responses.ResponseInterpretationError) as caught:
+        responses._validate_response(request=request_context, response_json=text)
+    assert (caught.value.kind, caught.value.reason) == (kind, reason)
+
+
+def test_extreme_metadata_numbers_are_not_converted(monkeypatch, request_context):
+    original_decimal = responses.Decimal
+    converted_tokens = []
+
+    def tracked_decimal(token):
+        converted_tokens.append(token)
+        return original_decimal(token)
+
+    monkeypatch.setattr(responses, "Decimal", tracked_decimal)
+    text = numeric_response_text(request_context)
+    text = text[:-1] + ',"question_revision":1e-1000000000,"extra":' + "9" * 5000 + "}"
+    result = responses._validate_response(request=request_context, response_json=text)
+    assert result.confidence == Fraction(9, 10)
+    assert converted_tokens == [
+        "0.9",
+        "1",
+        *("0" for _ in request_context.criteria[1:]),
+    ]
