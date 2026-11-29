@@ -1,9 +1,13 @@
 """Internal initial-claim storage; policy admission and lifecycle are separate."""
 
 import sqlite3
+from collections.abc import Mapping
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
+from types import MappingProxyType
+from typing import Literal
 from uuid import uuid4
 
 from expense_approval.claim_input import ClaimInput
@@ -11,6 +15,27 @@ from expense_approval.clock import business_date
 from expense_approval.evidence import encode_raw_evidence
 from expense_approval.identity import normalize_identity_text
 from expense_approval.validation import validate_invoice_date
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedInitialClaim:
+    """Private validated input and detached, read-only SQL projections."""
+
+    claim: ClaimInput
+    parameters: Mapping[str, str]
+
+
+class _InitialClaimInsertError(Exception):
+    """Private integrity-error origin; not a duplicate classification."""
+
+    def __init__(
+        self,
+        stage: Literal["CLAIM", "REVISION", "EVENT"],
+        original: sqlite3.IntegrityError,
+    ) -> None:
+        super().__init__(str(original))
+        self.stage = stage
+        self.original = original
 
 
 def insert_initial_claim(
@@ -34,10 +59,34 @@ def insert_initial_claim(
         raise ValueError(
             "Initial insertion requires an active caller-owned transaction."
         )
+    prepared = _prepare_initial_claim(raw_input=raw_input, submitted_at=submitted_at)
+    try:
+        return _insert_prepared_initial_claim(connection, prepared)
+    except _InitialClaimInsertError as error:
+        # Keep the public exception instance, SQLite metadata and message intact.
+        raise error.original from None
+
+
+def _prepare_initial_claim(
+    *,
+    raw_input: dict[str, object],
+    submitted_at: datetime,
+    raw_evidence_json: str | None = None,
+) -> _PreparedInitialClaim:
+    """Capture before validating once, or retain trusted already-produced capture.
+
+    Private callers supplying capture must have encoded this same input while it
+    remained stable through preparation. This is not a public snapshot-input API.
+    Incomplete capture does not reject otherwise accepted ClaimInput values.
+    No caller-owned dictionary is retained in the SQL projections.
+    """
     if not isinstance(submitted_at, datetime):
         raise TypeError("Submission instant must be a datetime.")
     original_submission_date = business_date(lambda: submitted_at)
-    raw_evidence_json = encode_raw_evidence(raw_input)
+    if raw_evidence_json is None:
+        raw_evidence_json = encode_raw_evidence(raw_input)
+    elif type(raw_evidence_json) is not str:
+        raise TypeError("Already-produced capture must be a string.")
     claim = ClaimInput.model_validate(raw_input)
     validate_invoice_date(claim.invoice_date, original_submission_date)
 
@@ -63,9 +112,41 @@ def insert_initial_claim(
         "requested_amount": str(claim.requested_reimbursement),
     }
 
+    return _PreparedInitialClaim(claim, MappingProxyType(parameters))
+
+
+def _insert_initial_row(
+    connection: sqlite3.Connection,
+    statement: str,
+    parameters: dict[str, str],
+    stage: Literal["CLAIM", "REVISION", "EVENT"],
+) -> None:
+    """Label only integrity failures from this exact INSERT statement."""
+    try:
+        connection.execute(statement, parameters)
+    except sqlite3.IntegrityError as error:
+        raise _InitialClaimInsertError(stage, error) from error
+
+
+def _insert_prepared_initial_claim(
+    connection: sqlite3.Connection, prepared: _PreparedInitialClaim
+) -> str:
+    """Insert private prepared projections without capture, parsing or raw reads.
+
+    Use the caller-owned write transaction. Integrity failures from the three
+    INSERT statements carry their origin after local rollback; other failures
+    propagate unchanged. No business outcome is inferred here.
+    """
+    if not connection.in_transaction:
+        raise ValueError(
+            "Initial insertion requires an active caller-owned transaction."
+        )
+    # sqlite3 named bindings require a dict, not a MappingProxyType.
+    parameters = dict(prepared.parameters)
     connection.execute("SAVEPOINT initial_claim_insert")
     try:
-        connection.execute(
+        _insert_initial_row(
+            connection,
             """INSERT INTO claims (
                 claim_id, submitted_at, original_submission_date,
                 current_evidence_version, state_version, normalized_employee_id,
@@ -75,8 +156,10 @@ def insert_initial_claim(
                 1, 1, :employee_id, :merchant_name, :invoice_number, :invoice_line_number
             )""",
             parameters,
+            "CLAIM",
         )
-        connection.execute(
+        _insert_initial_row(
+            connection,
             """INSERT INTO claim_revisions (
                 revision_id, claim_id, evidence_version, submitted_at, action_kind,
                 disposition, raw_evidence_json, invoice_date, reimbursement_category,
@@ -87,8 +170,10 @@ def insert_initial_claim(
                 :requested_amount, '{}'
             )""",
             parameters,
+            "REVISION",
         )
-        connection.execute(
+        _insert_initial_row(
+            connection,
             """INSERT INTO claim_events (
                 event_id, claim_id, occurred_at, event_kind, evidence_version,
                 revision_id, details_json
@@ -97,6 +182,7 @@ def insert_initial_claim(
                 1, :revision_id, '{"state_version":1}'
             )""",
             parameters,
+            "EVENT",
         )
         connection.execute("RELEASE SAVEPOINT initial_claim_insert")
     except BaseException:
@@ -106,7 +192,7 @@ def insert_initial_claim(
             connection.execute("ROLLBACK TO SAVEPOINT initial_claim_insert")
             connection.execute("RELEASE SAVEPOINT initial_claim_insert")
         raise
-    return claim_id
+    return parameters["claim_id"]
 
 
 def get_claim(connection: sqlite3.Connection, claim_id: str) -> sqlite3.Row | None:

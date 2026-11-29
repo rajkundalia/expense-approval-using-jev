@@ -12,6 +12,8 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
+from expense_approval import claim_store
+from expense_approval.claim_input import ClaimInput, ReimbursementCategory
 from expense_approval.claim_store import (
     get_claim,
     insert_initial_claim,
@@ -48,6 +50,298 @@ def raw_input() -> dict[str, object]:
         "requested_reimbursement": "1000.00",
         "employee_justification": " For daily running ",
     }
+
+
+@pytest.mark.parametrize("preproduced", [False, True])
+def test_preparation_captures_before_validating_once_and_insertion_reuses_it(
+    database_path, raw_input, monkeypatch, preproduced
+):
+    calls = []
+    encode = claim_store.encode_raw_evidence
+    validate = ClaimInput.model_validate
+
+    def capture(value):
+        assert value is raw_input
+        calls.append("capture")
+        return encode(value)
+
+    def parse(cls, value):
+        assert value is raw_input
+        assert calls == ["capture"]
+        calls.append("validate")
+        return validate(value)
+
+    monkeypatch.setattr(claim_store, "encode_raw_evidence", capture)
+    monkeypatch.setattr(ClaimInput, "model_validate", classmethod(parse))
+    if preproduced:
+        captured = capture(raw_input)
+        prepared = claim_store._prepare_initial_claim(
+            raw_input=raw_input,
+            submitted_at=SUBMITTED_AT,
+            raw_evidence_json=captured,
+        )
+        assert prepared.parameters["raw_evidence_json"] is captured
+    with connect_database(database_path) as connection:
+        with write_transaction(connection):
+            if preproduced:
+                claim_id = claim_store._insert_prepared_initial_claim(
+                    connection, prepared
+                )
+            else:
+                claim_id = insert_initial_claim(
+                    connection, raw_input=raw_input, submitted_at=SUBMITTED_AT
+                )
+        stored = get_claim(connection, claim_id)
+        assert stored["current_raw_evidence_json"] == encode(raw_input)
+        assert stored["current_requested_reimbursement"] == "1000.00"
+    assert calls == ["capture", "validate"]
+
+
+def test_prepared_projections_are_immutable_and_detached_from_raw_input(
+    database_path, raw_input, monkeypatch
+):
+    captured = encode_raw_evidence(raw_input)
+    prepared = claim_store._prepare_initial_claim(
+        raw_input=raw_input, submitted_at=SUBMITTED_AT
+    )
+    with pytest.raises(TypeError):
+        prepared.parameters["requested_amount"] = "9000"
+    with pytest.raises(AttributeError):
+        prepared.parameters = {}
+    raw_input.clear()
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Insertion must not capture, validate or normalize raw values")
+
+    monkeypatch.setattr(claim_store, "encode_raw_evidence", forbidden)
+    monkeypatch.setattr(ClaimInput, "model_validate", forbidden)
+    monkeypatch.setattr(claim_store, "normalize_identity_text", forbidden)
+    monkeypatch.setattr(claim_store, "validate_invoice_date", forbidden)
+    with connect_database(database_path) as connection:
+        with write_transaction(connection):
+            claim_id = claim_store._insert_prepared_initial_claim(connection, prepared)
+        stored = get_claim(connection, claim_id)
+        assert stored["current_raw_evidence_json"] == captured
+        assert stored["normalized_employee_id"] == "emp-001"
+        assert stored["normalized_merchant_name"] == "strasse shop"
+        assert stored["current_invoice_date"] == "2026-10-31"
+        assert stored["current_invoice_item_amount"] == "1200.0000"
+        assert stored["current_requested_reimbursement"] == "1000.00"
+
+
+@pytest.mark.parametrize("preproduced", [False, True])
+def test_initial_storage_preserves_accepted_incomplete_capture(
+    database_path, raw_input, preproduced
+):
+    raw_input["reimbursement_category"] = ReimbursementCategory.WELLNESS
+    captured = encode_raw_evidence(raw_input)
+    category = dict(json.loads(captured)["value"]["entries"])["reimbursement_category"]
+    assert category["type"] == "incomplete"
+    with connect_database(database_path) as connection:
+        with write_transaction(connection):
+            if preproduced:
+                prepared = claim_store._prepare_initial_claim(
+                    raw_input=raw_input,
+                    submitted_at=SUBMITTED_AT,
+                    raw_evidence_json=captured,
+                )
+                assert (
+                    prepared.claim.reimbursement_category
+                    is ReimbursementCategory.WELLNESS
+                )
+                claim_id = claim_store._insert_prepared_initial_claim(
+                    connection, prepared
+                )
+            else:
+                claim_id = insert_initial_claim(
+                    connection, raw_input=raw_input, submitted_at=SUBMITTED_AT
+                )
+        stored = get_claim(connection, claim_id)
+        assert stored["current_raw_evidence_json"] == captured
+        assert stored["current_reimbursement_category"] == "WELLNESS"
+
+
+def test_capture_failure_precedes_validation_and_leaves_no_records(
+    database_path, raw_input, monkeypatch
+):
+    failure = RecursionError("capture failed")
+
+    def fail_capture(value):
+        raise failure
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Validation must not follow capture failure")
+
+    monkeypatch.setattr(claim_store, "encode_raw_evidence", fail_capture)
+    monkeypatch.setattr(ClaimInput, "model_validate", forbidden)
+    with connect_database(database_path) as connection:
+        with write_transaction(connection):
+            with pytest.raises(RecursionError) as error:
+                insert_initial_claim(
+                    connection, raw_input=raw_input, submitted_at=SUBMITTED_AT
+                )
+            assert error.value is failure
+            assert connection.in_transaction
+            for table in ("claims", "claim_revisions", "claim_events"):
+                assert connection.execute(f"SELECT * FROM {table}").fetchall() == []
+
+
+@pytest.mark.parametrize(
+    "stage,table",
+    [("CLAIM", "claims"), ("REVISION", "claim_revisions"), ("EVENT", "claim_events")],
+)
+@pytest.mark.parametrize("public", [False, True])
+def test_insert_integrity_origin_and_public_error_preservation(
+    database_path, raw_input, monkeypatch, stage, table, public
+):
+    failures = []
+    insert_row = claim_store._insert_initial_row
+
+    def observe(*args):
+        try:
+            return insert_row(*args)
+        except claim_store._InitialClaimInsertError as error:
+            failures.append(error)
+            raise
+
+    monkeypatch.setattr(claim_store, "_insert_initial_row", observe)
+    with connect_database(database_path) as connection:
+        with write_transaction(connection):
+            insert_initial_claim(
+                connection,
+                raw_input={**raw_input, "invoice_number": "prior"},
+                submitted_at=SUBMITTED_AT,
+            )
+            before = {
+                name: connection.execute(f"SELECT * FROM {name}").fetchall()
+                for name in ("claims", "claim_revisions", "claim_events")
+            }
+            connection.execute("SAVEPOINT caller_scope")
+            connection.execute(
+                f"CREATE TEMP TRIGGER fail_insert BEFORE INSERT ON {table} "
+                "BEGIN SELECT RAISE(FAIL, 'forced stage failure'); END"
+            )
+            prepared = claim_store._prepare_initial_claim(
+                raw_input=raw_input, submitted_at=SUBMITTED_AT
+            )
+            expected = (
+                sqlite3.IntegrityError
+                if public
+                else claim_store._InitialClaimInsertError
+            )
+            with pytest.raises(expected) as caught:
+                if public:
+                    insert_initial_claim(
+                        connection, raw_input=raw_input, submitted_at=SUBMITTED_AT
+                    )
+                else:
+                    claim_store._insert_prepared_initial_claim(connection, prepared)
+            assert len(failures) == 1
+            failure = failures[0]
+            assert failure.stage == stage
+            assert caught.value is (failure.original if public else failure)
+            assert type(failure.original) is sqlite3.IntegrityError
+            assert (
+                failure.original.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_TRIGGER
+            )
+            assert str(failure.original) == "forced stage failure"
+            assert connection.in_transaction
+            for name, rows in before.items():
+                assert connection.execute(f"SELECT * FROM {name}").fetchall() == rows
+            connection.execute("ROLLBACK TO SAVEPOINT caller_scope")
+            connection.execute("RELEASE SAVEPOINT caller_scope")
+
+
+def test_private_identity_constraint_has_claim_origin_without_classifying_duplicate(
+    database_path, raw_input
+):
+    with connect_database(database_path) as connection:
+        with write_transaction(connection):
+            insert_initial_claim(
+                connection, raw_input=raw_input, submitted_at=SUBMITTED_AT
+            )
+            prepared = claim_store._prepare_initial_claim(
+                raw_input=raw_input, submitted_at=SUBMITTED_AT
+            )
+            with pytest.raises(claim_store._InitialClaimInsertError) as caught:
+                claim_store._insert_prepared_initial_claim(connection, prepared)
+            assert caught.value.stage == "CLAIM"
+            assert (
+                caught.value.original.sqlite_errorcode
+                == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+            )
+            assert connection.execute("SELECT count(*) FROM claims").fetchone() == (1,)
+
+
+@pytest.mark.parametrize("public", [False, True])
+def test_transaction_abort_preserves_original_insert_failure(
+    database_path, raw_input, public
+):
+    with connect_database(database_path) as connection:
+        connection.execute(
+            "CREATE TEMP TRIGGER abort_insert BEFORE INSERT ON claim_events "
+            "BEGIN SELECT RAISE(ROLLBACK, 'transaction aborted'); END"
+        )
+        expected = (
+            sqlite3.IntegrityError if public else claim_store._InitialClaimInsertError
+        )
+        with pytest.raises(expected) as caught:
+            with write_transaction(connection):
+                if public:
+                    insert_initial_claim(
+                        connection, raw_input=raw_input, submitted_at=SUBMITTED_AT
+                    )
+                else:
+                    prepared = claim_store._prepare_initial_claim(
+                        raw_input=raw_input, submitted_at=SUBMITTED_AT
+                    )
+                    claim_store._insert_prepared_initial_claim(connection, prepared)
+        failure = caught.value if public else caught.value.original
+        assert str(failure) == "transaction aborted"
+        assert failure.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_TRIGGER
+        assert not connection.in_transaction
+        for table in ("claims", "claim_revisions", "claim_events"):
+            assert connection.execute(f"SELECT * FROM {table}").fetchall() == []
+
+
+def test_private_insertion_requires_transaction(database_path, raw_input):
+    prepared = claim_store._prepare_initial_claim(
+        raw_input=raw_input, submitted_at=SUBMITTED_AT
+    )
+    with connect_database(database_path) as connection:
+        with pytest.raises(ValueError, match="active caller-owned transaction"):
+            claim_store._insert_prepared_initial_claim(connection, prepared)
+        assert connection.execute("SELECT * FROM claims").fetchall() == []
+
+
+@pytest.mark.parametrize("public", [False, True])
+def test_nonintegrity_insert_failure_is_not_wrapped(database_path, raw_input, public):
+    def deny_revision_insert(action, table, column, database, source):
+        if action == sqlite3.SQLITE_INSERT and table == "claim_revisions":
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    with connect_database(database_path) as connection:
+        with write_transaction(connection):
+            connection.set_authorizer(deny_revision_insert)
+            try:
+                with pytest.raises(sqlite3.DatabaseError) as caught:
+                    if public:
+                        insert_initial_claim(
+                            connection, raw_input=raw_input, submitted_at=SUBMITTED_AT
+                        )
+                    else:
+                        prepared = claim_store._prepare_initial_claim(
+                            raw_input=raw_input, submitted_at=SUBMITTED_AT
+                        )
+                        claim_store._insert_prepared_initial_claim(connection, prepared)
+            finally:
+                connection.set_authorizer(None)
+            assert type(caught.value) is sqlite3.DatabaseError
+            assert caught.value.sqlite_errorcode == sqlite3.SQLITE_AUTH
+            assert connection.in_transaction
+            for table in ("claims", "claim_revisions", "claim_events"):
+                assert connection.execute(f"SELECT * FROM {table}").fetchall() == []
 
 
 def test_initial_insert_is_linked_and_does_not_commit(
