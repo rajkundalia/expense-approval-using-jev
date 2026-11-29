@@ -28,7 +28,7 @@ class PolicyAction(StrEnum):
 
 
 class PolicyReason(StrEnum):
-    """Controlled explanations shared by the J1 and future J2 policy."""
+    """Controlled explanations shared by the J1 and J2 policy."""
 
     J1_UNRELIABLE = "J1_UNRELIABLE"
     J1_UNCERTAIN_LIMIT_REACHED = "J1_UNCERTAIN_LIMIT_REACHED"
@@ -180,4 +180,89 @@ def recommend_j1(
         )
     return PolicyRecommendation(
         PolicyAction.REQUEST_SINGLE_ITEM_CORRECTION, PolicyReason.J1_MIXED_ITEMS
+    )
+
+
+def recommend_j2(
+    *,
+    result: InterpretedChoice,
+    prerequisite_j1: InterpretedChoice,
+    context: DecisionContext,
+) -> PolicyRecommendation:
+    """Recommend a J2 next action, without execution or processing authority.
+
+    Normally initialized values and the module's caller-applicability boundary
+    are required. The caller establishes admission, recorded counts, provenance
+    and historical J1 applicability under specification section 4. Matching text
+    and non-later anchor coordinates prove neither input continuity nor valid
+    historical reuse. Revision IDs are not ordered; versions need not be adjacent
+    or equal. No historical selection or threshold reassessment occurs here.
+
+    Context must match the J2 anchor. The supplied J1 must concern the same claim,
+    have neither a later evidence nor state version, and match selected category
+    and exact item text before its reliable covered match is checked. Earlier
+    statuses may differ; terminal anchors remain assessable only offline.
+
+    Sections 6-8 govern purpose routing. SUPPORTED recommends final deterministic
+    checks, never PROCESSABLE. Technical failures belong to orchestration; no
+    response is parsed, counter changed, question issued or outcome persisted.
+    """
+    if type(result) is not InterpretedChoice:
+        raise TypeError("Result must be an InterpretedChoice.")
+    if type(prerequisite_j1) is not InterpretedChoice:
+        raise TypeError("Prerequisite must be an InterpretedChoice.")
+    if type(context) is not DecisionContext:
+        raise TypeError("Context must be a DecisionContext.")
+    if result.request.question_kind != "J2":
+        raise ValueError("Result must have question kind J2.")
+    if prerequisite_j1.request.question_kind != "J1":
+        raise ValueError("Prerequisite must have question kind J1.")
+    if context.anchor != result.request.anchor:
+        raise ValueError("Context anchor must match the result anchor.")
+
+    j1_request = prerequisite_j1.request
+    j2_request = result.request
+    if j1_request.anchor.claim_id != j2_request.anchor.claim_id:
+        raise ValueError("Prerequisite and result must identify the same claim.")
+    if j1_request.anchor.evidence_version > j2_request.anchor.evidence_version:
+        raise ValueError("Prerequisite evidence version must not exceed the result's.")
+    if j1_request.anchor.state_version > j2_request.anchor.state_version:
+        raise ValueError("Prerequisite state version must not exceed the result's.")
+    if j1_request.selected_category != j2_request.selected_category:
+        raise ValueError(
+            "Prerequisite and result must have the same selected category."
+        )
+    if (
+        dict(j1_request.state)["invoice_item_name"]
+        != dict(j2_request.state)["invoice_item_name"]
+    ):
+        raise ValueError("Prerequisite and result must have identical item text.")
+    if (
+        not prerequisite_j1.reliability.reliable
+        or prerequisite_j1.covered_category is None
+        or not prerequisite_j1.matches_selected_category
+    ):
+        raise ValueError("Prerequisite must be a reliable matching covered J1 result.")
+
+    if result.chosen_label == "UNCLEAR" or not result.reliability.reliable:
+        if context.semantic_responses == 2:
+            return PolicyRecommendation(
+                PolicyAction.REFER_TO_BENEFITS, PolicyReason.J2_SEMANTIC_LIMIT_REACHED
+            )
+        return PolicyRecommendation(
+            PolicyAction.REQUEST_PURPOSE_CLARIFICATION,
+            PolicyReason.J2_UNCLEAR
+            if result.chosen_label == "UNCLEAR"
+            else PolicyReason.J2_UNRELIABLE,
+        )
+    if result.chosen_label == "SUPPORTED":
+        return PolicyRecommendation(
+            PolicyAction.CONTINUE_TO_FINAL_CHECKS, PolicyReason.J2_SUPPORTED
+        )
+    if result.chosen_label == "UNRELATED":
+        return PolicyRecommendation(
+            PolicyAction.RECOMMEND_POLICY_RESTRICTION, PolicyReason.J2_UNRELATED
+        )
+    return PolicyRecommendation(
+        PolicyAction.REFER_TO_BENEFITS, PolicyReason.J2_INCONSISTENT
     )

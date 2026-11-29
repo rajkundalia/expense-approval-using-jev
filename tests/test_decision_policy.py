@@ -1,4 +1,4 @@
-"""Focused values and J1 policy contracts; no database or provider fixtures."""
+"""Focused values and J1/J2 policy contracts; no database or provider fixtures."""
 
 import json
 import sqlite3
@@ -109,11 +109,11 @@ def assert_recommendation(result, context, reason):
     return recommendation
 
 
-def test_complete_shared_vocabulary_and_no_j2_implementation():
+def test_complete_shared_vocabulary_and_j2_interface():
     assert set(Reason) == set(APPROVED)
     assert set(Action) == set(APPROVED.values())
     assert all(member.value == member.name for member in (*Action, *Reason))
-    assert not hasattr(policy, "recommend_j2")
+    assert callable(policy.recommend_j2)
 
 
 @pytest.mark.parametrize("action,reason", list(product(Action, Reason)))
@@ -430,3 +430,379 @@ def test_repeated_recommendations_do_not_reparse_or_access_external_dependencies
     assert result.response_json == original_text
     assert context.reliable_item_corrections == 0
     assert context.anchor is result.request.anchor
+
+
+def with_anchor(result, **changes):
+    return replace(
+        result,
+        request=replace(
+            result.request, anchor=replace(result.request.anchor, **changes)
+        ),
+    )
+
+
+def assert_j2(result, prerequisite, reason, **counts):
+    context = make_context(result, **counts)
+    recommendation = policy.recommend_j2(
+        result=result, prerequisite_j1=prerequisite, context=context
+    )
+    assert recommendation == policy.PolicyRecommendation(APPROVED[reason], reason)
+    return recommendation
+
+
+@pytest.mark.parametrize("label", ["SUPPORTED", "UNRELATED", "INCONSISTENT", "UNCLEAR"])
+@pytest.mark.parametrize(
+    "confidence,winning,runner_up",
+    [
+        (0.70, 0.65, 0.35),
+        (0.69, 0.65, 0.35),
+        (0.70, 0.645, 0.355),
+        (0.69, 0.645, 0.355),
+    ],
+)
+@pytest.mark.parametrize("count", [0, 1, 2])
+def test_complete_j2_table_and_independent_limits(
+    label, confidence, winning, runner_up, count
+):
+    result = make_result(
+        label, kind="J2", confidence=confidence, winning=winning, runner_up=runner_up
+    )
+    if label == "UNCLEAR" or confidence < 0.70 or winning - runner_up < 0.30:
+        reason = (
+            Reason.J2_SEMANTIC_LIMIT_REACHED
+            if count == 2
+            else Reason.J2_UNCLEAR
+            if label == "UNCLEAR"
+            else Reason.J2_UNRELIABLE
+        )
+    else:
+        reason = {
+            "SUPPORTED": Reason.J2_SUPPORTED,
+            "UNRELATED": Reason.J2_UNRELATED,
+            "INCONSISTENT": Reason.J2_INCONSISTENT,
+        }[label]
+    assert_j2(
+        result,
+        make_result(),
+        reason,
+        semantic_responses=count,
+        uncertain_item_corrections=1,
+        reliable_item_corrections=1,
+        category_corrections=2,
+    )
+
+
+@pytest.mark.parametrize("category", list(ReimbursementCategory))
+def test_j2_all_matching_covered_categories(category):
+    assert_j2(
+        make_result("SUPPORTED", category=category, kind="J2"),
+        make_result(category.value, category=category),
+        Reason.J2_SUPPORTED,
+    )
+
+
+def test_j2_consumes_exact_effective_reliability_without_reassessment():
+    result = make_result("SUPPORTED", kind="J2")
+    assert_j2(result, make_result(), Reason.J2_SUPPORTED)
+    stricter = replace(result, min_probability_margin=Fraction("0.30000000000000004"))
+    assert_j2(stricter, make_result(), Reason.J2_UNRELIABLE)
+    tie = make_result(
+        "SUPPORTED", kind="J2", winning=0.5, runner_up=0.5, minimum_margin=Fraction(0)
+    )
+    assert_j2(tie, make_result(), Reason.J2_SUPPORTED)
+
+
+@pytest.mark.parametrize("confidence", [0.70, 0.69])
+def test_j2_prerequisite_margin_failure_is_not_a_j2_semantic_outcome(confidence):
+    result = make_result("UNCLEAR", kind="J2")
+    prerequisite = make_result(confidence=confidence, winning=0.645, runner_up=0.355)
+    with pytest.raises(
+        ValueError,
+        match="^Prerequisite must be a reliable matching covered J1 result.$",
+    ):
+        policy.recommend_j2(
+            result=result, prerequisite_j1=prerequisite, context=make_context(result)
+        )
+
+
+@pytest.mark.parametrize(
+    "label",
+    [category.value for category in ReimbursementCategory]
+    + ["OTHER", "INSUFFICIENT_INFORMATION", "MIXED_ITEMS"],
+)
+@pytest.mark.parametrize("confidence", [0.70, 0.69])
+def test_j2_rejects_every_nonqualifying_j1_outcome(label, confidence):
+    result = make_result("SUPPORTED", kind="J2")
+    prerequisite = make_result(label, confidence=confidence)
+    if label == "WELLNESS" and confidence == 0.70:
+        assert_j2(result, prerequisite, Reason.J2_SUPPORTED)
+    else:
+        with pytest.raises(
+            ValueError,
+            match="^Prerequisite must be a reliable matching covered J1 result.$",
+        ):
+            policy.recommend_j2(
+                result=result,
+                prerequisite_j1=prerequisite,
+                context=make_context(result),
+            )
+
+
+@pytest.mark.parametrize("evidence,state", [(1, 1), (1, 4), (3, 1), (3, 4)])
+@pytest.mark.parametrize("revision", ["aaa", "zzz"])
+def test_j2_cross_revision_nonlater_coordinates_do_not_select_history(
+    evidence, state, revision
+):
+    result = with_anchor(
+        make_result("SUPPORTED", kind="J2"),
+        evidence_version=3,
+        state_version=4,
+        revision_id="middle",
+        status="HUMAN_REVIEW",
+    )
+    prerequisite = with_anchor(
+        make_result(),
+        evidence_version=evidence,
+        state_version=state,
+        revision_id=revision,
+    )
+    assert_j2(result, prerequisite, Reason.J2_SUPPORTED)
+
+
+@pytest.mark.parametrize(
+    "evidence,state,message",
+    [
+        (4, 1, "Prerequisite evidence version must not exceed the result's."),
+        (1, 5, "Prerequisite state version must not exceed the result's."),
+        (4, 5, "Prerequisite evidence version must not exceed the result's."),
+    ],
+)
+def test_j2_rejects_each_later_coordinate_independently(evidence, state, message):
+    result = with_anchor(
+        make_result("SUPPORTED", kind="J2"), evidence_version=3, state_version=4
+    )
+    prerequisite = with_anchor(
+        make_result(), evidence_version=evidence, state_version=state
+    )
+    with pytest.raises(ValueError) as caught:
+        policy.recommend_j2(
+            result=result, prerequisite_j1=prerequisite, context=make_context(result)
+        )
+    assert str(caught.value) == message
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("claim_id", "different"),
+        ("revision_id", "different"),
+        ("evidence_version", 2),
+        ("state_version", 2),
+        ("status", "NEED_INFO"),
+    ],
+)
+def test_j2_context_requires_complete_current_anchor(field, value):
+    result = make_result("SUPPORTED", kind="J2")
+    context = replace(
+        make_context(result), anchor=replace(result.request.anchor, **{field: value})
+    )
+    with pytest.raises(
+        ValueError, match="^Context anchor must match the result anchor.$"
+    ):
+        policy.recommend_j2(
+            result=result, prerequisite_j1=make_result(), context=context
+        )
+
+
+def test_j2_structural_error_precedence_before_prerequisite_reliability():
+    result = with_anchor(
+        make_result("SUPPORTED", kind="J2"), evidence_version=3, state_version=4
+    )
+    prerequisite = make_result(
+        "OTHER", category=ReimbursementCategory.SMARTPHONE, confidence=0.69
+    )
+    prerequisite = replace(
+        prerequisite,
+        request=replace(
+            prerequisite.request, state=(("invoice_item_name", "item-sensitive "),)
+        ),
+    )
+    cases = [
+        (
+            with_anchor(
+                prerequisite,
+                claim_id="other-secret",
+                evidence_version=4,
+                state_version=5,
+            ),
+            "Prerequisite and result must identify the same claim.",
+        ),
+        (
+            with_anchor(prerequisite, evidence_version=4, state_version=5),
+            "Prerequisite evidence version must not exceed the result's.",
+        ),
+        (
+            with_anchor(prerequisite, state_version=5),
+            "Prerequisite state version must not exceed the result's.",
+        ),
+        (prerequisite, "Prerequisite and result must have the same selected category."),
+        (
+            replace(
+                prerequisite,
+                request=replace(
+                    prerequisite.request,
+                    selected_category=ReimbursementCategory.WELLNESS,
+                ),
+            ),
+            "Prerequisite and result must have identical item text.",
+        ),
+    ]
+    for supplied, message in cases:
+        with pytest.raises(ValueError) as caught:
+            policy.recommend_j2(
+                result=result, prerequisite_j1=supplied, context=make_context(result)
+            )
+        assert str(caught.value) == message
+        assert "secret" not in str(caught.value)
+
+
+def test_j2_argument_type_and_question_kind_precedence():
+    result, prerequisite = make_result("SUPPORTED", kind="J2"), make_result()
+    context = make_context(result)
+    cases = [
+        (None, None, None, TypeError, "Result must be an InterpretedChoice."),
+        (
+            prerequisite,
+            None,
+            None,
+            TypeError,
+            "Prerequisite must be an InterpretedChoice.",
+        ),
+        (prerequisite, result, None, TypeError, "Context must be a DecisionContext."),
+        (
+            prerequisite,
+            result,
+            context,
+            ValueError,
+            "Result must have question kind J2.",
+        ),
+        (
+            result,
+            result,
+            replace(context, anchor=replace(context.anchor, state_version=2)),
+            ValueError,
+            "Prerequisite must have question kind J1.",
+        ),
+        (
+            result,
+            with_anchor(prerequisite, claim_id="different"),
+            replace(context, anchor=replace(context.anchor, state_version=2)),
+            ValueError,
+            "Context anchor must match the result anchor.",
+        ),
+    ]
+    for current, prior, supplied, error, message in cases:
+        with pytest.raises(error) as caught:
+            policy.recommend_j2(result=current, prerequisite_j1=prior, context=supplied)
+        assert str(caught.value) == message
+
+
+@pytest.mark.parametrize(
+    "argument,message",
+    [
+        ("result", "Result must be an InterpretedChoice."),
+        ("prerequisite_j1", "Prerequisite must be an InterpretedChoice."),
+        ("context", "Context must be a DecisionContext."),
+    ],
+)
+def test_j2_rejects_normally_initialized_subclasses(argument, message):
+    result = make_result("SUPPORTED", kind="J2")
+    arguments = dict(
+        result=result, prerequisite_j1=make_result(), context=make_context(result)
+    )
+    value = arguments[argument]
+    subclass = type("ValueSubclass", (type(value),), {})
+    arguments[argument] = subclass(
+        **{
+            field.name: getattr(value, field.name)
+            for field in fields(value)
+            if field.init
+        }
+    )
+    with pytest.raises(TypeError) as caught:
+        policy.recommend_j2(**arguments)
+    assert str(caught.value) == message
+
+
+@pytest.mark.parametrize("argument", ["result", "prerequisite_j1"])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        None,
+        "secret",
+        responses.ResponseInterpretationError(
+            kind="MISSING", reason="MISSING_RESPONSE"
+        ),
+    ],
+)
+def test_j2_never_translates_technical_failures(argument, failure):
+    result = make_result("SUPPORTED", kind="J2")
+    arguments = dict(
+        result=result, prerequisite_j1=make_result(), context=make_context(result)
+    )
+    arguments[argument] = failure
+    with pytest.raises(TypeError):
+        policy.recommend_j2(**arguments)
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        None,
+        "NEED_INFO",
+        "HUMAN_REVIEW",
+        "POLICY_RESTRICTION",
+        "CANCELLED",
+        "PROCESSABLE",
+    ],
+)
+def test_j2_statuses_are_assessable_without_execution_authority(status):
+    result = make_result("SUPPORTED", kind="J2", status=status)
+    assert_j2(result, make_result(), Reason.J2_SUPPORTED)
+
+
+def test_j2_is_deterministic_without_reparse_reassessment_or_external_access(
+    monkeypatch,
+):
+    result, prerequisite = make_result("UNCLEAR", kind="J2"), make_result()
+    context = replace(
+        make_context(result, semantic_responses=1),
+        anchor=replace(result.request.anchor),
+    )
+    originals = (result.response_json, prerequisite.response_json, context)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Unexpected external access or reinterpretation")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(json, "loads", forbidden)
+        patch.setattr(sqlite3, "connect", forbidden)
+        patch.setattr(settings, "load_settings", forbidden)
+        patch.setattr(responses, "_validate_response", forbidden)
+        patch.setattr(responses, "_settings_threshold", forbidden)
+        for _ in range(3):
+            recommendation = policy.recommend_j2(
+                result=result, prerequisite_j1=prerequisite, context=context
+            )
+            assert recommendation == policy.PolicyRecommendation(
+                Action.REQUEST_PURPOSE_CLARIFICATION, Reason.J2_UNCLEAR
+            )
+    assert (result.response_json, prerequisite.response_json, context) == originals
+    assert context.semantic_responses == 1
+    with pytest.raises(TypeError):
+        policy.recommend_j2(
+            result=result,
+            prerequisite_j1=prerequisite,
+            context=context,
+            component_unidentifiable=True,
+        )
