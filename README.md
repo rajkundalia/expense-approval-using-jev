@@ -897,6 +897,249 @@ configuration changes.
 fixtures; and all 19 protected archive SHA-256 hashes. Each verification command
 exited 0. No live model evaluation was performed.
 
+### Milestone 8 — Offline J1/J2 Response Interpretation and Reliability Assessment
+
+Slices 1–2 are implemented, independently reviewed, committed and formally closed
+through `ae7fa5c15879a1a910b05b29f4bb38812c48de51`. This section documents the
+accepted implementation checkpoint. Documentation review and formal Milestone 8
+closure remain separately authorized.
+
+**Scope and interfaces.** The `expense_approval.semantic_responses` module
+interprets supplied J1/J2 response text offline against an existing
+`ConstructedRequest`. It performs no provider call or database operation.
+
+| Public interface | Responsibility |
+| --- | --- |
+| `ResponseInterpretationError(ValueError)` | Safe, allowlisted `kind` and `reason` codes for unusable supplied response material |
+| `ReliabilityAssessment` | Independently validated Fraction values and derived confidence, margin and overall reliability comparisons |
+| `InterpretedChoice` | Validated immutable request/response association, ordered probabilities, reliability and comparison facts |
+| `interpret_semantic_response()` | Validate programmer arguments, consume the two Settings thresholds and delegate to shared interpretation construction |
+
+The public function signature is:
+
+```python
+def interpret_semantic_response(
+    *,
+    request: ConstructedRequest,
+    response_json: str | None,
+    settings: Settings,
+) -> InterpretedChoice:
+    ...
+```
+
+For an existing normally initialized request and supplied response text:
+
+```python
+from expense_approval.semantic_responses import interpret_semantic_response
+from expense_approval.settings import Settings
+
+result = interpret_semantic_response(
+    request=request,
+    response_json=response_json,
+    settings=Settings(),
+)
+assessment = result.reliability
+```
+
+This example loads no environment file or credentials and makes no remote request.
+The request supplies the expected model, question name, criteria order, local
+question revision, selected category and evidence/state anchor.
+
+**Technical response validity.** Input is exact supplied JSON text, not a decoded
+dictionary or SDK response object. `None`, empty text and text containing only
+JSON whitespace produce `MISSING / MISSING_RESPONSE`. Other response argument
+types, including string subclasses, raise a controlled `TypeError`.
+
+A single strict JSON parse rejects malformed syntax, nonstandard constants and
+duplicate decoded member names throughout nested objects. Source text and decoded
+strings/keys must be UTF-8 encodable. The root must be an object; a non-null root
+`error` is rejected.
+
+The root `model` must exactly match the request. The `answers` object must contain
+exactly the expected question, whose answer must explicitly specify
+`"type": "choice"`, a recognized `choice`, numeric `confidence` and a complete
+`probabilities` object containing exactly the expected labels. Selected and
+probability labels are checked against the existing request criteria.
+
+Optional metadata remains uninterpreted and is retained in the original text.
+This includes root/answer `question_revision` and answer-level `model`, even when
+their values look conflicting or have different JSON types. They acquire no
+compatibility authority from their names. Global JSON, duplicate and encoding
+checks still apply. Local question revision attribution comes from the request.
+
+Successful validation establishes the application's decision-critical subset,
+not complete provider or SDK conformance.
+
+| Failure kind | Meaning |
+| --- | --- |
+| `MISSING` | No supplied response material |
+| `INVALID` | Malformed or inconsistent material, including invalid numbers, incomplete distributions, invalid totals or a selected nonwinner |
+| `UNSUPPORTED` | Unsupported question/model/kind/label identities or critical-number representations |
+
+Controlled errors expose safe codes without supplied excerpts or parser-document
+attributes; translated errors suppress displayed exception chaining. Programmer
+misuse raises controlled `TypeError` or `ValueError`, rather than a technical
+response error.
+
+Checks follow the approved deterministic precedence. Public argument validation
+checks request, Settings, confidence threshold, margin threshold and response
+type in that order. Response validity precedes reliability; numeric validation
+checks confidence before probabilities in request order, then total before
+selected-winner consistency. Within the single JSON parse, the first exception
+actually raised wins; this is not a promise to identify the lexically earliest
+defect. Unexpected/resource failures propagate except for the explicitly
+classified parser failures.
+
+**Bounded exact arithmetic.** JSON numeric callbacks retain exact token text
+without numeric conversion. For confidence and each expected probability,
+validation requires:
+
+| Representation property | Limit |
+| --- | --- |
+| Complete token length | At most 128 ASCII characters |
+| Mantissa digits | At most 64, including leading/trailing zeros and excluding sign/decimal point |
+| Explicit exponent | Inclusive −64 through +64; omitted exponent means zero |
+
+Complete-token length includes signs, decimal point, exponent notation and
+redundant exponent zeros. Token length, mantissa count and bounded exponent
+checks precede Decimal construction. Mathematical range `[0,1]` is then checked
+before exact Fraction conversion.
+
+Representation rejection takes precedence over mathematical range rejection.
+There is no zero exemption: `0e64` is supported, while `0e65` is unsupported.
+No rounding, truncation or underflow is introduced.
+
+Probability labels must be complete. Their exact total must lie within inclusive
+`[0.99,1.01]`; values are never normalized. The selected label must be among the
+maximum-probability labels. Ties are valid.
+
+Irrelevant metadata numbers remain unconverted tokens without these critical-number
+limits. Independently supplied Fraction values and Settings thresholds have their
+own contracts. These bounds limit conversion amplification; they are not
+comprehensive body-size, nesting, CPU or memory protection.
+
+**Reliability and thresholds.** Reported confidence is independent of the winning
+label's probability. Margin is the highest label probability minus the
+second-highest, counting labels separately. A top tie therefore has margin zero.
+
+Comparisons use exact Fraction arithmetic:
+
+```text
+confidence_passes = confidence >= min_confidence
+margin_passes = margin >= min_probability_margin
+reliable = confidence_passes and margin_passes
+```
+
+Both comparisons are inclusive. Existing Settings defaults remain `0.70` and
+`0.30`; effective floats are validated and converted through `Fraction(str(value))`.
+A threshold represented as `0.30000000000000004` retains that stricter exact
+decimal value. No epsilon or rounding applies.
+
+Examples below use minimum confidence `0.70`; omitted label probabilities are zero:
+
+| Confidence | Largest probabilities | Exact margin | Minimum margin | Reliable |
+| --- | --- | --- | --- | --- |
+| `0.70` | `0.65`, `0.35` | `0.30` | `0.30` | Yes |
+| `0.90` | `0.45`, `0.45`, `0.10` | `0` | `0.30` | No |
+| `0.90` | `0.45`, `0.45`, `0.10` | `0` | `0` | Yes |
+
+An accepted distribution such as `0.65`, `0.34` retains total `0.99` and margin
+`0.31`. `probability_total` returns that exact retained total;
+`winning_probability` returns the selected label's probability.
+
+Valid but unreliable responses return normally. Technical failures never become
+artificial low confidence or substituted uncertainty labels. These configurable
+experimental thresholds are not calibrated guarantees of model correctness.
+
+**Immutable values and attribution.** `ReliabilityAssessment` and
+`InterpretedChoice` are frozen, slotted dataclasses with generated field
+representations suppressed.
+
+Independent assessment construction accepts only exact Fraction values in
+`[0,1]`, validating confidence, margin, minimum confidence and minimum margin in
+that order, type before range. It establishes those numerical invariants and
+comparisons only. It does not establish a distribution, extracted margin, selected
+winner, request association, loaded configuration or provenance.
+
+`InterpretedChoice` retains the exact request and original response text, returned
+model, chosen label, request-ordered immutable probability pairs, effective
+Fraction thresholds, nested assessment and interpretation revision
+`j1-j2-choice-v1`. The complete request retains its local question revision and
+anchor.
+
+Public function construction delegates to the same validated constructor used by
+direct initialization and `dataclasses.replace()`. Direct construction requires
+exact Fraction thresholds in `[0,1]`. Derived stored fields cannot be supplied by
+callers. Supported replacement revalidates and recomputes derived values, leaving
+the original unchanged. Normal construction establishes consistency, not
+authenticity or provenance.
+
+The function consumes only the two Settings threshold fields. It never accesses,
+unwraps, represents, serializes or retains the API key, and retains no Settings
+object or parsed mutable containers. No logging or serialization method is added.
+Retained employee/request/response material remains unredacted; suppressed repr
+does not prevent disclosure through explicit access or caller logging.
+
+**J1 and J2 facts.** J1 `covered_category` uses the existing
+`ReimbursementCategory` enum. `matches_selected_category` reports comparison with
+the employee selection.
+
+| Result | `covered_category` | `matches_selected_category` |
+| --- | --- | --- |
+| Covered J1 category matching selection | Existing enum value | `True` |
+| Covered J1 category differing from selection | Existing enum value | `False` |
+| J1 OTHER, INSUFFICIENT_INFORMATION or MIXED_ITEMS | `None` | `None` |
+| Any J2 label | `None` | `None` |
+
+J1 facts remain available even when reliability fails. They are comparison facts,
+not routing decisions.
+
+J2 preserves SUPPORTED, UNRELATED, UNCLEAR and INCONSISTENT. Reliable UNCLEAR
+remains semantic uncertainty; reliable SUPPORTED does not authorize reimbursement.
+Interpretation neither establishes nor enforces successful prior J1.
+
+**Persistence and authority boundaries.** Interpretation performs no evaluation
+reads/writes and assigns no evaluation disposition or claim outcome. Existing
+Milestone 6 persistence retains its separate JSON-object and SQLite compatibility
+validation, opaque storage and exact-text replay identity.
+
+Malformed JSON and duplicate-member response text are rejected by the existing
+Milestone 6 public completion API and cannot be stored unchanged through that
+API's response channel. This is an application-validator guarantee, not a
+guarantee attributed solely to schema `json_valid` or arbitrary direct SQL writes.
+
+Persistence can accept extreme numeric tokens rejected by this interpreter, or
+objects lacking Choice fields. Interpreter limits do not narrow persistence, and
+interpretation success does not establish SQLite compatibility. Persistence
+checks source-text encodability; the interpreter additionally checks decoded
+strings. No generic escaped-Unicode equivalence is claimed.
+
+Successful interpretation establishes neither provider provenance nor wire-byte
+identity, model accuracy/calibration, prompt-injection resistance, current evidence
+freshness, committed durability, remote execution eligibility, successful prior
+J1, claim routing or reimbursement authorization. Offline interpretation does not
+check current claim status. Known semantic limitations, including the historical
+J2-30 ambiguous-business-purpose case, remain relevant despite high confidence.
+
+**Deferred responsibilities.** Provider/client adapters and live inference;
+response capture mechanisms; dispatch, retries and recovery; J1 history lookup
+and reuse; J2 prerequisite enforcement; J3/J4 construction or interpretation;
+production evaluation-persistence integration; claim routing and outcome
+application; clarification workflows; financial enforcement; API/UI integration;
+and historical threshold-reassessment policy remain deferred. No schema,
+dependency, Settings, semantic-definition or threshold-default changes are
+introduced.
+
+**Accepted implementation verification checkpoint.** Slice 2 Step 3 established
+Python 3.12.14 through locked offline uv execution: 277 focused response-module
+pytest tests; 2,108 full pytest tests plus 7 historical subtests; 26 historical
+unittest tests; repository-wide Ruff lint; formatting for 31 eligible files;
+existing SQLite foreign-key/integrity assertions in isolated test databases;
+19/19 protected archive hashes; and staged/unstaged Git whitespace checks.
+All verification commands exited 0. These are accepted implementation results,
+not newly executed checks for this README proposal. No live inference was
+performed. Formal Milestone 8 closure remains a separate review gate.
+
 ### Repository inspection and authoritative design
 
 The authoritative working specification is present at
