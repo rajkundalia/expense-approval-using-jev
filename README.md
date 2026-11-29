@@ -1140,6 +1140,206 @@ All verification commands exited 0. These are accepted implementation results,
 not newly executed checks for this README proposal. No live inference was
 performed. Formal Milestone 8 closure remains a separate review gate.
 
+### Milestone 9 — Offline J1/J2 Decision Policy
+
+Slices 1–2 are independently reviewed, committed and formally closed through
+`f7f6767e0fd2426999274679efe6cd14d945c16f`. This section documents their accepted
+implementation. Documentation and formal Milestone 9 closure remain separate gates.
+
+**Scope and interfaces.** `expense_approval.decision_policy` translates existing
+validated J1/J2 interpretations and explicitly supplied correction context into
+deterministic, side-effect-free recommendations. Specification §§4–8 govern
+applicability, separate correction limits and routing.
+
+Earlier milestone deferral statements describe their historical checkpoints.
+Milestone 9 now supplies offline policy recommendations and local consistency
+checks for a supplied J1 prerequisite. It does not enforce prerequisites before
+remote dispatch or select historical results.
+
+| Public interface | Responsibility |
+| --- | --- |
+| `PolicyAction` | Recommended next action, distinct from persisted claim status |
+| `PolicyReason` | Controlled explanation for the recommendation |
+| `DecisionContext` | Supplied evidence/state anchor and four bounded recorded counters |
+| `PolicyRecommendation` | Validated action/reason pair |
+| `recommend_j1()` | Reliability-first category policy and applicable J1 correction limit |
+| `recommend_j2()` | Supplied J1 prerequisite checks, purpose policy and semantic-response limit |
+
+```python
+def recommend_j1(
+    *, result: InterpretedChoice, context: DecisionContext
+) -> PolicyRecommendation:
+    ...
+
+def recommend_j2(
+    *,
+    result: InterpretedChoice,
+    prerequisite_j1: InterpretedChoice,
+    context: DecisionContext,
+) -> PolicyRecommendation:
+    ...
+```
+
+`InterpretedChoice` and `EvidenceAnchor` are the existing approved types.
+The policy consumes retained reliability; it does not parse responses, recompute
+thresholds or substitute winning-label probability for confidence.
+
+**Context and value contracts.** `DecisionContext` and `PolicyRecommendation`
+are frozen/slotted dataclasses with generated field representations suppressed.
+Direct construction and `dataclasses.replace()` validate the same contracts;
+replacement leaves the original unchanged. Construction establishes consistency,
+not provenance.
+
+All context fields are required. Validate the exact normally initialized
+`EvidenceAnchor` first, then each counter's exact built-in integer type and range
+in the following order:
+
+| Field | Recorded domain | Applies to |
+| --- | --- | --- |
+| `uncertain_item_corrections` | `0..1` | Unreliable J1 classification |
+| `reliable_item_corrections` | `0..1` | Reliable insufficient/mixed-item correction, shared across both labels |
+| `category_corrections` | `0..2` | Reliable covered-category mismatch |
+| `semantic_responses` | `0..2` | Unresolved J2 purpose assessment |
+
+These domains match the existing SQLite counter constraints as well as the
+specification's separate opportunity limits. They represent recorded counter
+fields after any applicable admission, not total submissions, rejected attempts
+or retries. Booleans, integer subclasses, negative counts and above-maximum
+counts are rejected; no clamping, resetting or recovery is performed.
+
+The policy neither accepts responses nor increments counters. The caller must
+supply correct recorded history. Under specification §§5–7, failed deterministic
+validation consumes no accepted reliable-item or semantic-response opportunity;
+technical retries and duplicate submissions do not recount an accepted response.
+An accepted semantic response remains accepted if subsequent Jev evaluation fails.
+Ordinary corrections do not consume semantic responses. Unrelated nonzero
+counters are valid history and do not affect another branch.
+
+`PolicyRecommendation` contains only exact `PolicyAction` and `PolicyReason`
+members. Validate action type, reason type, then the approved pairing. It retains
+no supplied evidence, response text, counters, claim status or evaluation disposition.
+
+**J1 recommendations.** Reliability means both existing confidence and margin
+checks pass. Apply reliability before trusting any category or label.
+
+| Condition | Action | Reason |
+| --- | --- | --- |
+| Unreliable; uncertain-item count `0` | `REQUEST_ITEM_NAME_CORRECTION` | `J1_UNRELIABLE` |
+| Unreliable; uncertain-item count `1` | `REFER_TO_BENEFITS` | `J1_UNCERTAIN_LIMIT_REACHED` |
+| Reliable covered label matches selection | `CONTINUE_TO_J2` | `J1_MATCHING_COVERED_CATEGORY` |
+| Reliable covered mismatch; category count `<2` | `REQUEST_CATEGORY_CORRECTION` | `J1_CATEGORY_MISMATCH` |
+| Reliable covered mismatch; category count `2` | `REFER_TO_BENEFITS` | `J1_CATEGORY_LIMIT_REACHED` |
+| Reliable `OTHER` | `RECOMMEND_POLICY_RESTRICTION` | `J1_OTHER` |
+| Reliable `INSUFFICIENT_INFORMATION`; reliable-item count `0` | `REQUEST_ITEM_NAME_CORRECTION` | `J1_INSUFFICIENT_INFORMATION` |
+| Reliable `MIXED_ITEMS`; reliable-item count `0` | `REQUEST_SINGLE_ITEM_CORRECTION` | `J1_MIXED_ITEMS` |
+| Either reliable unresolved-item label; reliable-item count `1` | `REFER_TO_BENEFITS` | `J1_RELIABLE_ITEM_LIMIT_REACHED` |
+
+A category is never silently changed. Single-item correction requires one
+identifiable eligible component and its actual corresponding amount; no price
+allocation is invented. Switching between reliable insufficient/mixed labels
+does not renew their shared opportunity. Exhausted counters do not override a
+resolved result: matching covered J1 continues, while reliable OTHER follows its
+restriction recommendation.
+
+**Mandatory inability-referral precondition.** Before using either policy,
+the caller must check for an applicable explicit employee report that the eligible
+component or its actual corresponding amount cannot be identified, including an
+inseparable bundle. Associate that report with the claim/item being handled;
+a superseded report must not override later applicable evidence.
+
+When such a report applies, bypass this policy and preserve the mandatory Benefits
+Team referral required by specification §3 and §6. Do not use a further correction
+recommendation or continuation from these APIs to override that referral. It does
+not depend on an unused correction opportunity or another model confirmation.
+Missing data, a vague item name or MIXED_ITEMS alone does not establish inability.
+The APIs receive no inability fact and cannot enforce this caller precondition;
+accepting that action and executing its lifecycle transition remain outside this module.
+
+**J2 prerequisite consistency.** Validate programmer arguments in this order:
+exact normally initialized current `InterpretedChoice`, exact normally initialized
+J1 prerequisite, exact normally initialized `DecisionContext`, current question
+kind J2, prerequisite question kind J1, then complete context/current-result anchor
+equality.
+
+Next check, in order:
+
+1. Same claim ID.
+2. J1 evidence version does not exceed J2 evidence version.
+3. J1 state version does not exceed J2 state version.
+4. Same selected category.
+5. Identical item-name text, without normalization.
+6. J1 is reliable and its covered category matches the selection.
+
+Compare evidence and state coordinates independently. Earlier or equal coordinates
+are permitted; revision IDs are not ordered and versions need not be adjacent.
+Identical anchors are not required for the prerequisite because valid J1 reuse
+may cross revisions. Status differences do not themselves reject offline assessment.
+
+Passing these checks proves structural compatibility only. The caller must
+establish provenance, relevant-input continuity and continuing historical
+applicability under specification §4. Matching text and non-later versions cannot
+establish those facts. No threshold-equality requirement, historical lookup,
+result-selection algorithm or threshold-reassessment policy is introduced.
+
+For J1, validation order is exact current interpretation, exact context, question
+kind J1, then complete context/current-result anchor equality. Both functions
+compare anchors by value, including claim ID, revision ID, evidence version,
+status and state version.
+
+**J2 recommendations.** These apply only after the supplied prerequisite passes
+all checks. Let `S` be the supplied semantic-response count.
+
+| Condition | Action | Reason |
+| --- | --- | --- |
+| Reliable `SUPPORTED`, any valid `S` | `CONTINUE_TO_FINAL_CHECKS` | `J2_SUPPORTED` |
+| Reliable `UNRELATED`, any valid `S` | `RECOMMEND_POLICY_RESTRICTION` | `J2_UNRELATED` |
+| Reliable `INCONSISTENT`, any valid `S` | `REFER_TO_BENEFITS` | `J2_INCONSISTENT` |
+| `UNCLEAR` at any reliability; `S<2` | `REQUEST_PURPOSE_CLARIFICATION` | `J2_UNCLEAR` |
+| Any other label failing either reliability check; `S<2` | `REQUEST_PURPOSE_CLARIFICATION` | `J2_UNRELIABLE` |
+| `UNCLEAR` or unreliable result; `S=2` | `REFER_TO_BENEFITS` | `J2_SEMANTIC_LIMIT_REACHED` |
+
+A resolved second response follows its resolved outcome. UNCLEAR never continues
+to final checks, regardless of confidence. A clarification recommendation does
+not issue the category's predefined question or change an outstanding-question
+pointer. INCONSISTENT is not proof or an accusation of dishonesty.
+
+**Errors and authority.** Wrong types raise controlled `TypeError`; invalid
+domains, action/reason pairings, question kinds and supplied relationships raise
+controlled `ValueError`. Diagnostics use fixed descriptions without supplied
+identifiers, item text or response excerpts. Normally initialized values are
+required; hostile reflection or bypassed initialization is outside the contract.
+
+Raw response text, `None`, interpretation failures and provider exceptions are
+not policy inputs. Technical-failure translation remains in future orchestration;
+it never becomes semantic uncertainty or an artificial recommendation here.
+An invalid J1 prerequisite raises an argument error rather than a J2 outcome.
+
+Recommendations do not persist outcomes, authorize execution, transition claims,
+accept corrections or establish current eligibility. Terminal anchors remain
+assessable offline without permitting terminal edits or evaluation. SUPPORTED
+recommends continuation towards the final serialized duplicate-and-allowance
+checks; it does not produce PROCESSABLE, consume allowance or authorize payment.
+Future callers must perform admission and current-state/evidence guards before
+applying anything; a recommendation can become stale immediately.
+
+**Accepted verification.** The independently accepted Slice 2 checkpoint used
+Python 3.12.14 and locked offline uv: 369 focused decision-policy tests, including
+260 retained Slice 1 cases and 109 new cases; 2,477 full pytest tests plus
+7 historical subtests; 26 historical unittest tests using
+`python -m unittest discover -s experiments -t . -v`; repository-wide Ruff lint
+and formatting for 33 eligible files; Git whitespace checks; and 19/19 protected
+archive hashes. Approved source correspondence was preserved through staging and
+commits. These are accepted historical results, not new runtime checks for this
+documentation proposal. No live inference was performed.
+
+**Deferred responsibilities.** Database integration and evaluation persistence;
+admission, response acceptance and counter mutation; question issuance and
+clarification lifecycle execution; historical J1 lookup/selection and threshold
+reassessment; execution-prerequisite enforcement; provider adapters, response
+capture, dispatch, retries and recovery; outcome application and final financial
+enforcement; J3/J4; and API/UI integration remain deferred. Milestone 9 adds no
+schema, dependency, Settings, semantic-definition or threshold-default changes.
+
 ### Repository inspection and authoritative design
 
 The authoritative working specification is present at
