@@ -1,12 +1,15 @@
-"""Strict supplied-response parsing; no request interpretation or execution."""
+"""Offline J1/J2 response interpretation; no execution or outcome authority."""
 
 import json
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, field
 from decimal import Decimal
 from fractions import Fraction
 from typing import Never, cast
 
+from expense_approval.claim_input import ReimbursementCategory
 from expense_approval.semantic_requests import ConstructedRequest
+from expense_approval.settings import Settings
 
 _FAILURE_REASONS = {
     "MISSING": frozenset({"MISSING_RESPONSE"}),
@@ -60,6 +63,41 @@ class ResponseInterpretationError(ValueError):
 
 def _fail(kind: str, reason: str) -> Never:
     raise ResponseInterpretationError(kind=kind, reason=reason) from None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ReliabilityAssessment:
+    """Independent numerical checks; no distribution, provenance or claim authority."""
+
+    confidence: Fraction
+    margin: Fraction
+    min_confidence: Fraction
+    min_probability_margin: Fraction
+
+    def __post_init__(self) -> None:
+        for name in (
+            "confidence",
+            "margin",
+            "min_confidence",
+            "min_probability_margin",
+        ):
+            value = getattr(self, name)
+            if type(value) is not Fraction:
+                raise TypeError(f"{name} must be an exact Fraction.")
+            if not 0 <= value <= 1:
+                raise ValueError(f"{name} must be within [0, 1].")
+
+    @property
+    def confidence_passes(self) -> bool:
+        return self.confidence >= self.min_confidence
+
+    @property
+    def margin_passes(self) -> bool:
+        return self.margin >= self.min_probability_margin
+
+    @property
+    def reliable(self) -> bool:
+        return self.confidence_passes and self.margin_passes
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -278,4 +316,116 @@ def _validate_response(
         chosen_label=fields.chosen_label,
         confidence=confidence,
         probabilities=probabilities,
+    )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class InterpretedChoice:
+    """Consistent supplied material, without provenance, freshness or routing authority."""
+
+    request: ConstructedRequest
+    response_json: str
+    min_confidence: Fraction
+    min_probability_margin: Fraction
+
+    response_model: str = field(init=False)
+    chosen_label: str = field(init=False)
+    probabilities: tuple[tuple[str, Fraction], ...] = field(init=False)
+    reliability: ReliabilityAssessment = field(init=False)
+    interpretation_revision: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        if type(self.request) is not ConstructedRequest:
+            raise TypeError("Request must be a ConstructedRequest.")
+        for name in ("min_confidence", "min_probability_margin"):
+            threshold = getattr(self, name)
+            if type(threshold) is not Fraction:
+                raise TypeError(f"{name} must be an exact Fraction.")
+            if not 0 <= threshold <= 1:
+                raise ValueError(f"{name} must be within [0, 1].")
+
+        validated = _validate_response(
+            request=self.request, response_json=self.response_json
+        )
+        ranked_probabilities = sorted(
+            (probability for _, probability in validated.probabilities), reverse=True
+        )
+        margin = ranked_probabilities[0] - ranked_probabilities[1]
+        reliability = ReliabilityAssessment(
+            confidence=validated.confidence,
+            margin=margin,
+            min_confidence=self.min_confidence,
+            min_probability_margin=self.min_probability_margin,
+        )
+
+        object.__setattr__(self, "response_model", validated.response_model)
+        object.__setattr__(self, "chosen_label", validated.chosen_label)
+        object.__setattr__(self, "probabilities", validated.probabilities)
+        object.__setattr__(self, "reliability", reliability)
+        object.__setattr__(self, "interpretation_revision", "j1-j2-choice-v1")
+
+    @property
+    def probability_total(self) -> Fraction:
+        return sum((probability for _, probability in self.probabilities), Fraction(0))
+
+    @property
+    def winning_probability(self) -> Fraction:
+        return next(
+            probability
+            for label, probability in self.probabilities
+            if label == self.chosen_label
+        )
+
+    @property
+    def covered_category(self) -> ReimbursementCategory | None:
+        if self.request.question_kind != "J1":
+            return None
+        try:
+            return ReimbursementCategory(self.chosen_label)
+        except ValueError:
+            return None
+
+    @property
+    def matches_selected_category(self) -> bool | None:
+        category = self.covered_category
+        return None if category is None else category == self.request.selected_category
+
+
+def _settings_threshold(value: float, name: str) -> Fraction:
+    """Validate one threshold before exact decimal-string conversion."""
+    if type(value) is not float:
+        raise TypeError(f"{name} must be a built-in float.")
+    if not math.isfinite(value) or not 0 <= value <= 1:
+        raise ValueError(f"{name} must be finite and within [0, 1].")
+    return Fraction(str(value))
+
+
+def interpret_semantic_response(
+    *,
+    request: ConstructedRequest,
+    response_json: str | None,
+    settings: Settings,
+) -> InterpretedChoice:
+    """Interpret supplied text offline using only the two Settings thresholds.
+
+    Request and Settings must be normally initialized exact public values.
+    No credentials or configuration sources are accessed or retained. Successful
+    interpretation does not establish execution, prior J1 success or reimbursement
+    eligibility. Valid but unreliable semantic choices return normally.
+    """
+    if type(request) is not ConstructedRequest:
+        raise TypeError("Request must be a ConstructedRequest.")
+    if type(settings) is not Settings:
+        raise TypeError("Settings must be a Settings instance.")
+    min_confidence = _settings_threshold(
+        settings.jev_min_confidence, "jev_min_confidence"
+    )
+    min_probability_margin = _settings_threshold(
+        settings.jev_min_probability_margin, "jev_min_probability_margin"
+    )
+    return InterpretedChoice(
+        request=request,
+        response_json=response_json,
+        min_confidence=min_confidence,
+        min_probability_margin=min_probability_margin,
     )

@@ -1,14 +1,15 @@
 """Focused contracts for the private strict-response parsing boundary."""
 
 import json
-from dataclasses import FrozenInstanceError, fields
+from dataclasses import FrozenInstanceError, fields, replace
 from datetime import datetime, timezone
-from decimal import ROUND_UP, InvalidOperation, localcontext
+from decimal import ROUND_UP, Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 
 import pytest
 
 from expense_approval import semantic_responses as responses
+from expense_approval.claim_input import ReimbursementCategory
 from expense_approval.claim_store import insert_initial_claim
 from expense_approval.database import (
     connect_database,
@@ -19,6 +20,7 @@ from expense_approval.semantic_requests import (
     ConstructedRequest,
     build_semantic_request,
 )
+from expense_approval.settings import Settings
 
 
 def assert_failure(text, kind, reason):
@@ -826,3 +828,690 @@ def test_extreme_metadata_numbers_are_not_converted(monkeypatch, request_context
         "1",
         *("0" for _ in request_context.criteria[1:]),
     ]
+
+
+class FractionSubclass(Fraction):
+    pass
+
+
+RELIABILITY_FIELDS = (
+    "confidence",
+    "margin",
+    "min_confidence",
+    "min_probability_margin",
+)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        (Fraction(0), Fraction(0), Fraction(0), Fraction(0)),
+        (Fraction(1), Fraction(1), Fraction(1), Fraction(1)),
+        (Fraction(0), Fraction(1), Fraction(1), Fraction(0)),
+        (Fraction(1), Fraction(0), Fraction(0), Fraction(1)),
+        (Fraction(1, 10**200), Fraction(1, 3), Fraction(2, 7), Fraction(1, 10**300)),
+    ],
+)
+def test_reliability_independent_exact_values(values):
+    assessment = responses.ReliabilityAssessment(*values)
+    assert tuple(getattr(assessment, name) for name in RELIABILITY_FIELDS) == values
+    assert all(
+        getattr(assessment, name) is value
+        for name, value in zip(RELIABILITY_FIELDS, values, strict=True)
+    )
+
+
+@pytest.mark.parametrize(
+    "name,value",
+    [
+        ("confidence", 1),
+        ("margin", True),
+        ("min_confidence", 0.5),
+        ("min_probability_margin", Decimal("0.5")),
+        ("confidence", "private-value"),
+        ("margin", None),
+        ("min_confidence", FractionSubclass(1, 2)),
+    ],
+)
+def test_reliability_rejects_types_in_construction_and_replacement(name, value):
+    original = responses.ReliabilityAssessment(*(Fraction(1, 2) for _ in range(4)))
+    inputs = {field: getattr(original, field) for field in RELIABILITY_FIELDS}
+    inputs[name] = value
+    for construct in (
+        lambda: responses.ReliabilityAssessment(**inputs),
+        lambda: replace(original, **{name: value}),
+    ):
+        with pytest.raises(TypeError) as caught:
+            construct()
+        assert type(caught.value) is TypeError
+        assert str(caught.value) == f"{name} must be an exact Fraction."
+    assert all(
+        getattr(original, field) == Fraction(1, 2) for field in RELIABILITY_FIELDS
+    )
+
+
+@pytest.mark.parametrize(
+    "name,value",
+    [
+        ("confidence", Fraction(-1, 10**200)),
+        ("margin", Fraction(3, 2)),
+        ("min_confidence", Fraction(-1)),
+        ("min_probability_margin", Fraction(10**200 + 1, 10**200)),
+    ],
+)
+def test_reliability_rejects_ranges_in_construction_and_replacement(name, value):
+    original = responses.ReliabilityAssessment(*(Fraction(1, 2) for _ in range(4)))
+    inputs = {field: getattr(original, field) for field in RELIABILITY_FIELDS}
+    inputs[name] = value
+    for construct in (
+        lambda: responses.ReliabilityAssessment(**inputs),
+        lambda: replace(original, **{name: value}),
+    ):
+        with pytest.raises(ValueError) as caught:
+            construct()
+        assert type(caught.value) is ValueError
+        assert str(caught.value) == f"{name} must be within [0, 1]."
+    assert all(
+        getattr(original, field) == Fraction(1, 2) for field in RELIABILITY_FIELDS
+    )
+
+
+@pytest.mark.parametrize(
+    "earlier,later", list(zip(RELIABILITY_FIELDS, RELIABILITY_FIELDS[1:]))
+)
+def test_reliability_completes_each_field_before_the_next(earlier, later):
+    inputs = dict.fromkeys(RELIABILITY_FIELDS, Fraction(1, 2))
+    inputs[earlier] = Fraction(-1, 2)
+    inputs[later] = None
+    with pytest.raises(ValueError) as caught:
+        responses.ReliabilityAssessment(**inputs)
+    assert type(caught.value) is ValueError
+    assert str(caught.value) == f"{earlier} must be within [0, 1]."
+
+
+@pytest.mark.parametrize(
+    "confidence,margin,expected",
+    [
+        (Fraction(4, 5), Fraction(2, 5), (True, True, True)),
+        (Fraction(4, 5), Fraction(1, 5), (True, False, False)),
+        (Fraction(3, 5), Fraction(2, 5), (False, True, False)),
+        (Fraction(3, 5), Fraction(1, 5), (False, False, False)),
+    ],
+)
+def test_reliability_independent_comparison_outcomes(confidence, margin, expected):
+    assessment = responses.ReliabilityAssessment(
+        confidence, margin, Fraction(7, 10), Fraction(3, 10)
+    )
+    assert (
+        assessment.confidence_passes,
+        assessment.margin_passes,
+        assessment.reliable,
+    ) == expected
+    assert all(
+        type(getattr(assessment, name)) is bool
+        for name in ("confidence_passes", "margin_passes", "reliable")
+    )
+
+
+@pytest.mark.parametrize("offset,passes", [(-1, False), (0, True), (1, True)])
+def test_reliability_exact_threshold_boundaries(offset, passes):
+    delta = Fraction(offset, 10**200)
+    with localcontext() as context:
+        context.prec = 1
+        context.rounding = ROUND_UP
+        assessment = responses.ReliabilityAssessment(
+            Fraction(7, 10) + delta,
+            Fraction(3, 10) + delta,
+            Fraction(7, 10),
+            Fraction(3, 10),
+        )
+        assert assessment.confidence_passes is passes
+        assert assessment.margin_passes is passes
+        assert assessment.reliable is passes
+
+
+@pytest.mark.parametrize(
+    "minimum,passes", [(Fraction(0), True), (Fraction(1, 10**200), False)]
+)
+def test_reliability_zero_margin(minimum, passes):
+    assessment = responses.ReliabilityAssessment(
+        Fraction(1), Fraction(0), Fraction(1), minimum
+    )
+    assert assessment.confidence_passes is True
+    assert assessment.margin_passes is passes
+    assert assessment.reliable is passes
+
+
+@pytest.mark.parametrize("name", RELIABILITY_FIELDS)
+def test_reliability_initialization_fields_are_frozen(name):
+    assessment = responses.ReliabilityAssessment(*(Fraction(1, 2) for _ in range(4)))
+    with pytest.raises(FrozenInstanceError):
+        setattr(assessment, name, Fraction(0))
+
+
+@pytest.mark.parametrize("name", ["confidence_passes", "margin_passes", "reliable"])
+def test_reliability_comparison_properties_are_read_only_and_not_inputs(name):
+    assessment = responses.ReliabilityAssessment(*(Fraction(1, 2) for _ in range(4)))
+    descriptor = getattr(responses.ReliabilityAssessment, name)
+    assert isinstance(descriptor, property)
+    assert descriptor.fset is None
+    with pytest.raises((AttributeError, TypeError)):
+        setattr(assessment, name, False)
+    with pytest.raises(TypeError):
+        responses.ReliabilityAssessment(
+            *(Fraction(1, 2) for _ in range(4)), **{name: False}
+        )
+    assert getattr(assessment, name) is True
+
+
+def test_reliability_shape_and_suppressed_generated_representation():
+    assessment = responses.ReliabilityAssessment(*(Fraction(1, 2) for _ in range(4)))
+    assert tuple(field.name for field in fields(assessment)) == RELIABILITY_FIELDS
+    assert all(field.init for field in fields(assessment))
+    assert responses.ReliabilityAssessment.__slots__ == RELIABILITY_FIELDS
+    assert not hasattr(assessment, "__dict__")
+    assert responses.ReliabilityAssessment.__repr__ is object.__repr__
+    assert "confidence=" not in repr(assessment)
+
+
+def test_reliability_replacement_recalculates_without_changing_original():
+    original = responses.ReliabilityAssessment(
+        Fraction(4, 5), Fraction(1, 5), Fraction(7, 10), Fraction(3, 10)
+    )
+    changed = replace(original, confidence=Fraction(3, 5), margin=Fraction(2, 5))
+    passing = replace(changed, min_confidence=Fraction(3, 5))
+    failing = replace(passing, min_probability_margin=Fraction(1, 2))
+    assert (original.confidence_passes, original.margin_passes) == (True, False)
+    assert (changed.confidence_passes, changed.margin_passes) == (False, True)
+    assert passing.reliable is True
+    assert failing.reliable is False
+    assert tuple(getattr(original, name) for name in RELIABILITY_FIELDS) == (
+        Fraction(4, 5),
+        Fraction(1, 5),
+        Fraction(7, 10),
+        Fraction(3, 10),
+    )
+
+
+@pytest.mark.parametrize("kind", ["J1", "J2"])
+def test_complete_interpretation_retains_exact_material(request_contexts, kind):
+    request = request_contexts[kind]
+    body = response_body(request)
+    answer = body["answers"][request.question_name]
+    answer["probabilities"] = dict(reversed(list(answer["probabilities"].items())))
+    text = " \n" + json.dumps(dict(reversed(list(body.items()))), indent=3) + "\t"
+    result = responses.interpret_semantic_response(
+        request=request, response_json=text, settings=Settings()
+    )
+    direct = responses.InterpretedChoice(
+        request, text, Fraction(7, 10), Fraction(3, 10)
+    )
+    assert result == direct
+    assert result.request is request
+    assert result.response_json is text
+    assert result.response_model == request.model_version
+    assert result.chosen_label == request.criteria[0][0]
+    assert result.probabilities == tuple(
+        (label, Fraction(index == 0))
+        for index, (label, _) in enumerate(request.criteria)
+    )
+    assert result.min_confidence == Fraction(7, 10)
+    assert result.min_probability_margin == Fraction(3, 10)
+    assert result.probability_total == result.winning_probability == Fraction(1)
+    assert result.reliability == responses.ReliabilityAssessment(
+        Fraction(9, 10), Fraction(1), Fraction(7, 10), Fraction(3, 10)
+    )
+    assert result.reliability.reliable is True
+    assert result.interpretation_revision == "j1-j2-choice-v1"
+
+
+@pytest.mark.parametrize(
+    "confidence,first,second,minimum,expected_margin,expected_checks",
+    [
+        ("0.70", "0.65", "0.35", 0.30, Fraction(3, 10), (True, True)),
+        ("0.69", "0.65", "0.35", 0.30, Fraction(3, 10), (False, True)),
+        ("0.99", "0.64", "0.36", 0.30, Fraction(7, 25), (True, False)),
+        ("0.70", "0.65", "0.35", 0.30000000000000004, Fraction(3, 10), (True, False)),
+        ("0.90", "0.65", "0.34", 0.30, Fraction(31, 100), (True, True)),
+        ("0.90", "0.66", "0.35", 0.30, Fraction(31, 100), (True, True)),
+    ],
+)
+def test_interpretation_exact_margin_and_thresholds(
+    request_context,
+    confidence,
+    first,
+    second,
+    minimum,
+    expected_margin,
+    expected_checks,
+):
+    text = numeric_response_text(
+        request_context,
+        confidence=confidence,
+        probability_tokens=probability_pairs(request_context, first, second),
+    )
+    with localcontext() as context:
+        context.prec = 1
+        context.rounding = ROUND_UP
+        result = responses.interpret_semantic_response(
+            request=request_context,
+            response_json=text,
+            settings=Settings(jev_min_probability_margin=minimum),
+        )
+        assert result.reliability.margin == expected_margin
+        assert result.reliability.confidence == Fraction(confidence)
+        assert result.min_probability_margin == Fraction(str(minimum))
+        assert result.probability_total == Fraction(first) + Fraction(second)
+        assert result.winning_probability == Fraction(first)
+        assert (
+            result.reliability.confidence_passes,
+            result.reliability.margin_passes,
+        ) == expected_checks
+        assert result.reliability.reliable is all(expected_checks)
+
+
+@pytest.mark.parametrize(
+    "selected_index,minimum,passes", [(0, 0.0, True), (1, 0.0, True), (1, 0.3, False)]
+)
+def test_interpretation_top_ties_count_labels_separately(
+    request_context, selected_index, minimum, passes
+):
+    tokens = probability_pairs(request_context, "0.45", "0.45")
+    tokens[2] = (tokens[2][0], "0.10")
+    result = responses.interpret_semantic_response(
+        request=request_context,
+        response_json=numeric_response_text(
+            request_context,
+            probability_tokens=tokens,
+            selected_label=tokens[selected_index][0],
+        ),
+        settings=Settings(jev_min_probability_margin=minimum),
+    )
+    assert result.winning_probability == Fraction(9, 20)
+    assert result.reliability.margin == 0
+    assert result.reliability.reliable is passes
+
+
+class FloatSubclass(float):
+    pass
+
+
+@pytest.mark.parametrize(
+    "name,value,exception",
+    [
+        ("jev_min_confidence", 1, TypeError),
+        ("jev_min_probability_margin", True, TypeError),
+        ("jev_min_confidence", "private-value", TypeError),
+        ("jev_min_probability_margin", Decimal("0.3"), TypeError),
+        ("jev_min_confidence", FloatSubclass(0.7), TypeError),
+        ("jev_min_probability_margin", None, TypeError),
+        ("jev_min_confidence", float("nan"), ValueError),
+        ("jev_min_probability_margin", float("inf"), ValueError),
+        ("jev_min_confidence", float("-inf"), ValueError),
+        ("jev_min_probability_margin", -0.1, ValueError),
+        ("jev_min_confidence", 1.1, ValueError),
+    ],
+)
+def test_bypassed_settings_thresholds_precede_response(
+    request_context, name, value, exception
+):
+    settings = Settings.model_construct(**{name: value})
+    with pytest.raises(exception) as caught:
+        responses.interpret_semantic_response(
+            request=request_context, response_json=None, settings=settings
+        )
+    assert type(caught.value) is exception
+    suffix = (
+        "must be a built-in float."
+        if exception is TypeError
+        else "must be finite and within [0, 1]."
+    )
+    assert str(caught.value) == f"{name} {suffix}"
+
+
+def test_public_programmer_argument_order(request_context):
+    class SettingsSubclass(Settings):
+        pass
+
+    class RequestSubclass(ConstructedRequest):
+        pass
+
+    subclass_request = RequestSubclass(
+        **{
+            field.name: getattr(request_context, field.name)
+            for field in fields(request_context)
+            if field.init
+        }
+    )
+    for request in (None, {}, subclass_request):
+        with pytest.raises(TypeError, match="Request must be a ConstructedRequest"):
+            responses.interpret_semantic_response(
+                request=request, response_json=object(), settings=None
+            )
+    for settings in (None, {}, SettingsSubclass()):
+        with pytest.raises(TypeError, match="Settings must be a Settings instance"):
+            responses.interpret_semantic_response(
+                request=request_context, response_json=object(), settings=settings
+            )
+    with pytest.raises(ValueError, match="jev_min_confidence must be finite"):
+        responses.interpret_semantic_response(
+            request=request_context,
+            response_json="{",
+            settings=Settings.model_construct(
+                jev_min_confidence=-0.1, jev_min_probability_margin=None
+            ),
+        )
+    with pytest.raises(
+        TypeError, match="jev_min_probability_margin must be a built-in"
+    ):
+        responses.interpret_semantic_response(
+            request=request_context,
+            response_json=object(),
+            settings=Settings.model_construct(jev_min_probability_margin=False),
+        )
+
+
+@pytest.mark.parametrize("text", [False, {}, StringSubclass("{}")])
+def test_interpretation_response_exact_type(request_context, text):
+    for construct in (
+        lambda: responses.interpret_semantic_response(
+            request=request_context, response_json=text, settings=Settings()
+        ),
+        lambda: responses.InterpretedChoice(
+            request_context, text, Fraction(0), Fraction(0)
+        ),
+    ):
+        with pytest.raises(
+            TypeError, match="Response must be built-in string text or None"
+        ):
+            construct()
+
+
+@pytest.mark.parametrize(
+    "request_invalid,confidence,margin,exception,message",
+    [
+        (True, None, None, TypeError, "Request must be a ConstructedRequest."),
+        (
+            False,
+            None,
+            Fraction(-1),
+            TypeError,
+            "min_confidence must be an exact Fraction.",
+        ),
+        (
+            False,
+            Fraction(-1),
+            None,
+            ValueError,
+            "min_confidence must be within [0, 1].",
+        ),
+        (
+            False,
+            Fraction(0),
+            FractionSubclass(0),
+            TypeError,
+            "min_probability_margin must be an exact Fraction.",
+        ),
+        (
+            False,
+            Fraction(0),
+            Fraction(2),
+            ValueError,
+            "min_probability_margin must be within [0, 1].",
+        ),
+    ],
+)
+def test_direct_interpretation_argument_order(
+    request_context, request_invalid, confidence, margin, exception, message
+):
+    with pytest.raises(exception) as caught:
+        responses.InterpretedChoice(
+            None if request_invalid else request_context, None, confidence, margin
+        )
+    assert type(caught.value) is exception
+    assert str(caught.value) == message
+
+
+@pytest.mark.parametrize(
+    "text,kind,reason",
+    [
+        (None, "MISSING", "MISSING_RESPONSE"),
+        ("{", "INVALID", "INVALID_JSON"),
+        ("unsupported", "UNSUPPORTED", "MODEL_MISMATCH"),
+    ],
+)
+def test_public_and_direct_response_failures_agree(request_context, text, kind, reason):
+    if text == "unsupported":
+        body = response_body(request_context)
+        body["model"] = "wrong"
+        text = json.dumps(body)
+    for construct in (
+        lambda: responses.interpret_semantic_response(
+            request=request_context, response_json=text, settings=Settings()
+        ),
+        lambda: responses.InterpretedChoice(
+            request_context, text, Fraction(7, 10), Fraction(3, 10)
+        ),
+    ):
+        with pytest.raises(responses.ResponseInterpretationError) as caught:
+            construct()
+        assert (caught.value.kind, caught.value.reason) == (kind, reason)
+
+
+def test_settings_access_is_limited_and_normally_converted_inputs_work(
+    monkeypatch, request_context
+):
+    settings = Settings(jev_min_confidence="0.5", jev_min_probability_margin=0)
+    accesses = []
+    original_getattribute = Settings.__getattribute__
+
+    def guarded_getattribute(self, name):
+        if name not in ("jev_min_confidence", "jev_min_probability_margin"):
+            raise AssertionError("Unapproved Settings access")
+        accesses.append(name)
+        return original_getattribute(self, name)
+
+    monkeypatch.setattr(Settings, "__getattribute__", guarded_getattribute)
+    result = responses.interpret_semantic_response(
+        request=request_context,
+        response_json=numeric_response_text(request_context),
+        settings=settings,
+    )
+    assert accesses == ["jev_min_confidence", "jev_min_probability_margin"]
+    assert result.min_confidence == Fraction(1, 2)
+    assert result.min_probability_margin == 0
+    for value in (result, result.reliability):
+        assert not hasattr(value, "__dict__")
+        assert all(
+            getattr(value, field.name) is not settings for field in fields(value)
+        )
+        assert not any(
+            "key" in field.name or "settings" in field.name for field in fields(value)
+        )
+
+
+@pytest.mark.parametrize(
+    "label",
+    [category.value for category in ReimbursementCategory]
+    + ["OTHER", "INSUFFICIENT_INFORMATION", "MIXED_ITEMS"],
+)
+def test_j1_comparison_facts_are_independent_of_reliability(request_context, label):
+    tokens = [
+        (name, "1" if name == label else "0") for name, _ in request_context.criteria
+    ]
+    result = responses.interpret_semantic_response(
+        request=request_context,
+        response_json=numeric_response_text(
+            request_context,
+            confidence="0",
+            probability_tokens=tokens,
+            selected_label=label,
+        ),
+        settings=Settings(),
+    )
+    expected = next(
+        (category for category in ReimbursementCategory if category.value == label),
+        None,
+    )
+    assert result.covered_category is expected
+    assert result.matches_selected_category is (
+        None if expected is None else expected == request_context.selected_category
+    )
+    assert result.reliability.reliable is False
+
+
+@pytest.mark.parametrize("label", ["SUPPORTED", "UNRELATED", "UNCLEAR", "INCONSISTENT"])
+def test_j2_labels_need_no_prior_j1_or_current_status(request_contexts, label):
+    request = request_contexts["J2"]
+    request = replace(request, anchor=replace(request.anchor, status="CANCELLED"))
+    tokens = [(name, "1" if name == label else "0") for name, _ in request.criteria]
+    result = responses.interpret_semantic_response(
+        request=request,
+        response_json=numeric_response_text(
+            request, probability_tokens=tokens, selected_label=label
+        ),
+        settings=Settings(),
+    )
+    assert result.chosen_label == label
+    assert result.reliability.reliable is True
+    assert result.covered_category is result.matches_selected_category is None
+    if label == "UNCLEAR":
+        unreliable = replace(result, min_confidence=Fraction(1))
+        assert unreliable.chosen_label == "UNCLEAR"
+        assert unreliable.reliability.reliable is False
+
+
+def test_interpreted_choice_replacement_and_single_validation_path(
+    monkeypatch, request_contexts
+):
+    calls = []
+    original_validate = responses._validate_response
+
+    def tracked_validate(**kwargs):
+        calls.append(kwargs)
+        return original_validate(**kwargs)
+
+    monkeypatch.setattr(responses, "_validate_response", tracked_validate)
+    request = request_contexts["J1"]
+    text = numeric_response_text(request)
+    original = responses.interpret_semantic_response(
+        request=request, response_json=text, settings=Settings()
+    )
+    direct = responses.InterpretedChoice(
+        request, text, Fraction(7, 10), Fraction(3, 10)
+    )
+    stricter = replace(original, min_confidence=Fraction(1))
+    changed_text = numeric_response_text(
+        request,
+        probability_tokens=probability_pairs(request, "0.2", "0.8"),
+        selected_label=request.criteria[1][0],
+        confidence="0.8",
+    )
+    changed_response = replace(original, response_json=changed_text)
+    stricter_margin = replace(changed_response, min_probability_margin=Fraction(1))
+    changed_request = replace(
+        original,
+        request=replace(request, selected_category=ReimbursementCategory.SMARTPHONE),
+    )
+    j2_request = request_contexts["J2"]
+    changed_question = replace(
+        original, request=j2_request, response_json=numeric_response_text(j2_request)
+    )
+    assert len(calls) == 7
+    assert direct == original
+    assert stricter.reliability.reliable is False
+    assert stricter.reliability is not original.reliability
+    assert stricter_margin.reliability is not original.reliability
+    assert stricter_margin.reliability.min_probability_margin == Fraction(1)
+    assert stricter_margin.reliability.reliable is False
+    assert changed_response.chosen_label == request.criteria[1][0]
+    assert changed_response.reliability.confidence == Fraction(4, 5)
+    assert changed_response.reliability.margin == Fraction(3, 5)
+    assert changed_response.winning_probability == Fraction(4, 5)
+    assert changed_response.covered_category is ReimbursementCategory.SMARTPHONE
+    assert changed_response.matches_selected_category is False
+    assert changed_request.matches_selected_category is False
+    assert changed_question.chosen_label == "SUPPORTED"
+    assert (
+        changed_question.covered_category
+        is changed_question.matches_selected_category
+        is None
+    )
+    assert original.response_json is text
+    assert original.request is request
+    assert original.matches_selected_category is True
+    assert original.reliability.reliable is True
+    with pytest.raises(responses.ResponseInterpretationError) as caught:
+        replace(original, request=j2_request)
+    assert caught.value.reason == "QUESTION_SET_MISMATCH"
+    with pytest.raises(responses.ResponseInterpretationError) as caught:
+        replace(original, response_json="{")
+    assert caught.value.reason == "INVALID_JSON"
+    with pytest.raises(ValueError, match="min_confidence must be within"):
+        replace(original, min_confidence=Fraction(-1))
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "response_model",
+        "chosen_label",
+        "probabilities",
+        "reliability",
+        "interpretation_revision",
+    ],
+)
+def test_interpretation_derived_fields_are_protected(request_context, name):
+    inputs = dict(
+        request=request_context,
+        response_json=numeric_response_text(request_context),
+        min_confidence=Fraction(0),
+        min_probability_margin=Fraction(0),
+    )
+    result = responses.InterpretedChoice(**inputs)
+    with pytest.raises(TypeError):
+        responses.InterpretedChoice(**inputs, **{name: None})
+    with pytest.raises(ValueError):
+        replace(result, **{name: None})
+    with pytest.raises(FrozenInstanceError):
+        setattr(result, name, None)
+
+
+def test_interpreted_choice_immutable_shape_and_direct_fraction_limits(request_context):
+    result = responses.InterpretedChoice(
+        request_context,
+        numeric_response_text(request_context),
+        Fraction(1, 10**200),
+        Fraction(1, 10**300),
+    )
+    assert result.reliability.reliable is True
+    assert not hasattr(result, "__dict__")
+    assert responses.InterpretedChoice.__repr__ is object.__repr__
+    assert tuple(field.name for field in fields(result) if field.init) == (
+        "request",
+        "response_json",
+        "min_confidence",
+        "min_probability_margin",
+    )
+    assert responses.InterpretedChoice.__slots__ == tuple(
+        field.name for field in fields(result)
+    )
+    for name in (
+        "request",
+        "response_json",
+        "min_confidence",
+        "min_probability_margin",
+    ):
+        with pytest.raises(FrozenInstanceError):
+            setattr(result, name, None)
+    for name in (
+        "probability_total",
+        "winning_probability",
+        "covered_category",
+        "matches_selected_category",
+    ):
+        assert getattr(responses.InterpretedChoice, name).fset is None
+        with pytest.raises((AttributeError, TypeError)):
+            setattr(result, name, None)
+    with pytest.raises(TypeError):
+        result.probabilities[0] = ("changed", Fraction(0))
