@@ -1,10 +1,12 @@
-"""Fresh initial admission, receipt production and operation-local atomicity."""
+"""Initial admission, durable replay and operation-local atomicity."""
 
 import json
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError, replace
 from datetime import datetime, timezone
 from decimal import Decimal, localcontext
+from threading import Barrier
 from uuid import uuid4
 
 import pytest
@@ -12,7 +14,11 @@ from pydantic import ValidationError
 from pydantic_core import PydanticCustomError
 
 from expense_approval import initial_admission as admission
-from expense_approval.claim_changes import OperationIdConflict
+from expense_approval.claim_changes import (
+    MalformedOperationReceipt,
+    OperationIdConflict,
+    UnverifiableReplayConflict,
+)
 from expense_approval.claim_input import ClaimInput, ReimbursementCategory
 from expense_approval.claim_store import _InitialClaimInsertError, insert_initial_claim
 from expense_approval.database import (
@@ -381,7 +387,7 @@ def test_occupied_operation_is_not_replayed_or_interpreted(connection, storage_o
             else first.operation_id,
         )
     assert snapshot(connection) == before
-    assert not hasattr(admission, "admit_initial_claim")
+    assert callable(admission.admit_initial_claim)
 
 
 @pytest.mark.parametrize(
@@ -418,6 +424,518 @@ def test_unrelated_integrity_failures_are_not_duplicates(connection, table):
     with pytest.raises(sqlite3.IntegrityError, match="technical insert failure"):
         fresh(connection)
     assert snapshot(connection) == before
+
+
+def public(connection, **changes):
+    return admission.admit_initial_claim(
+        connection,
+        **{
+            "operation_id": str(uuid4()),
+            "raw_input": payload(),
+            "submitted_at": NOW,
+        }
+        | changes,
+    )
+
+
+@pytest.mark.parametrize(
+    "category,requested",
+    [
+        ("WELLNESS", "1000.0000"),
+        ("WELLNESS", "40000"),
+        ("BROADBAND", "3000"),
+        ("BUSINESS_HOTEL", "900000"),
+    ],
+)
+def test_public_producer_reader_correspondence_without_writes(
+    connection, monkeypatch, category, requested
+):
+    raw = payload(
+        reimbursement_category=category,
+        invoice_item_amount=requested,
+        requested_reimbursement=requested,
+    )
+    calls, encode, validate = (
+        [],
+        admission.encode_raw_evidence,
+        ClaimInput.model_validate,
+    )
+
+    def capture(value):
+        calls.append("capture")
+        return encode(value)
+
+    def parse(cls, value):
+        calls.append("validate")
+        return validate(value)
+
+    monkeypatch.setattr(admission, "encode_raw_evidence", capture)
+    monkeypatch.setattr(ClaimInput, "model_validate", classmethod(parse))
+    first = public(connection, raw_input=raw)
+    assert calls == ["capture", "validate"]
+    before, changes = snapshot(connection), connection.total_changes
+    calls.clear()
+    statements = []
+    connection.set_trace_callback(statements.append)
+    replay = public(
+        connection,
+        operation_id=first.operation_id,
+        raw_input=raw,
+        submitted_at=datetime(2027, 8, 1, tzinfo=timezone.utc),
+    )
+    connection.set_trace_callback(None)
+    assert replay == replace(first, replayed=True)
+    assert calls == ["capture"]
+    assert connection.total_changes == changes and snapshot(connection) == before
+    assert all(
+        statement.lstrip().upper().startswith("SELECT") for statement in statements
+    )
+    assert not any("FROM claims" in statement for statement in statements)
+
+
+def test_replay_survives_later_evidence_state_and_balance_changes(
+    connection, monkeypatch
+):
+    first = public(connection)
+    connection.execute(
+        "INSERT INTO claim_revisions (revision_id,claim_id,evidence_version,submitted_at,action_kind,disposition,raw_evidence_json,invoice_date,reimbursement_category,invoice_item_amount,requested_reimbursement,validation_details_json) SELECT ?,claim_id,2,submitted_at,'FIXTURE','ACCEPTED',raw_evidence_json,invoice_date,reimbursement_category,invoice_item_amount,requested_reimbursement,validation_details_json FROM claim_revisions WHERE revision_id=?",
+        (str(uuid4()), first.revision_id),
+    )
+    connection.execute(
+        "UPDATE claims SET status='CANCELLED',state_version=3,current_evidence_version=2 WHERE claim_id=?",
+        (first.claim_id,),
+    )
+    seed(connection)
+    owner = public(connection)
+    before = snapshot(connection)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Replay must not validate current evidence or reassess allowance")
+
+    monkeypatch.setattr(admission, "assess_candidate_allowance", forbidden)
+    monkeypatch.setattr(admission, "_prepare_initial_claim", forbidden)
+    replay = public(connection, operation_id=first.operation_id)
+    assert replay == replace(first, replayed=True)
+    assert owner.claim_id != first.claim_id and snapshot(connection) == before
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "extra_root",
+        "missing_result",
+        "version_bool",
+        "version_unknown",
+        "wrong_format",
+        "wrong_action",
+        "result_extra",
+        "result_missing",
+        "replayed",
+        "issues",
+        "counter_bool",
+        "counter_extra",
+        "bad_id",
+        "wrong_state",
+        "wrong_status",
+        "wrong_reason",
+        "wrong_question",
+        "bad_timestamp",
+        "bad_date",
+        "bad_amount_type",
+        "bad_amount",
+        "bad_cap",
+        "bad_consumed",
+        "bad_remaining",
+        "bad_outcome",
+        "period_extra",
+        "period_bool",
+        "period_year",
+        "period_month",
+        "raw_version",
+        "raw_extra",
+        "raw_node",
+        "raw_bool",
+        "raw_duplicate",
+        "raw_missing",
+        "raw_initial_shape",
+    ],
+)
+def test_malformed_receipt_precedes_incoming_conflict(
+    connection, monkeypatch, mutation
+):
+    producer = admission._receipt_json
+
+    def altered(result, raw):
+        receipt = json.loads(producer(result, raw))
+        value, assessment = receipt["result"], receipt["result"]["allowance"]
+        if mutation == "extra_root":
+            receipt["extra"] = 0
+        elif mutation == "missing_result":
+            del receipt["result"]
+        elif mutation == "version_bool":
+            receipt["version"] = True
+        elif mutation == "version_unknown":
+            receipt["version"] = 2
+        elif mutation == "wrong_format":
+            receipt["format"] = "other"
+        elif mutation == "wrong_action":
+            receipt["request"]["action_kind"] = "OTHER"
+        elif mutation == "result_extra":
+            value["extra"] = 0
+        elif mutation == "result_missing":
+            del value["event_id"]
+        elif mutation == "replayed":
+            value["replayed"] = True
+        elif mutation == "issues":
+            value["validation_issues"] = [{}]
+        elif mutation == "counter_bool":
+            value["counters"]["semantic_responses"] = False
+        elif mutation == "counter_extra":
+            value["counters"]["other"] = 0
+        elif mutation == "bad_id":
+            value["claim_id"] = "bad"
+        elif mutation == "wrong_state":
+            value["state_version_after"] = 2
+        elif mutation == "wrong_status":
+            value["status_after"] = "PROCESSABLE"
+        elif mutation == "wrong_reason":
+            value["reason_code"] = "INVALID_FIELDS"
+        elif mutation == "wrong_question":
+            value["outstanding_question_event_id"] = str(uuid4())
+        elif mutation == "bad_timestamp":
+            value["submitted_at"] = "2026-10-31T12:00:00Z"
+        elif mutation == "bad_date":
+            value["original_submission_date"] = "2026-10-30"
+        elif mutation == "bad_amount_type":
+            assessment["requested"] = 1000
+        elif mutation == "bad_amount":
+            assessment["requested"] = "NaN"
+        elif mutation == "bad_cap":
+            assessment["cap"] = "30001"
+        elif mutation == "bad_consumed":
+            assessment["consumed"] = "-1"
+        elif mutation == "bad_remaining":
+            assessment["remaining"] = "1.001"
+        elif mutation == "bad_outcome":
+            assessment["outcome"] = "EXCEEDS_ALLOWANCE"
+        elif mutation == "period_extra":
+            assessment["period"]["extra"] = 0
+        elif mutation == "period_bool":
+            assessment["period"]["year"] = True
+        elif mutation == "period_year":
+            assessment["period"]["year"] = 2025
+        elif mutation == "period_month":
+            assessment["period"]["month"] = 10
+        else:
+            evidence = json.loads(raw)
+            entries = evidence["value"]["entries"]
+            if mutation == "raw_version":
+                evidence["version"] = True
+            elif mutation == "raw_extra":
+                evidence["extra"] = 0
+            elif mutation == "raw_node":
+                entries[0][1]["type"] = "unknown"
+            elif mutation == "raw_bool":
+                entries[0][1] = {"type": "bool", "value": 1}
+            elif mutation == "raw_duplicate":
+                entries.append(entries[0])
+            elif mutation == "raw_missing":
+                del entries[0][1]["value"]
+            elif mutation == "raw_initial_shape":
+                entries.pop()
+            receipt["request"]["raw_evidence_json"] = json.dumps(evidence)
+        return json.dumps(receipt)
+
+    monkeypatch.setattr(admission, "_receipt_json", altered)
+    first = public(connection)
+    before = snapshot(connection)
+    with pytest.raises(MalformedOperationReceipt):
+        public(
+            connection,
+            operation_id=first.operation_id,
+            raw_input=payload(invoice_item_name="different"),
+        )
+    assert snapshot(connection) == before
+
+
+@pytest.mark.parametrize(
+    "target,field,value",
+    [
+        ("event", "claim_id", str(uuid4())),
+        ("event", "revision_id", str(uuid4())),
+        ("event", "from_status", "NEED_INFO"),
+        ("event", "to_status", "PROCESSABLE"),
+        ("event", "evidence_version", 2),
+        ("event", "evaluation_id", "other"),
+        ("event", "occurred_at", "2026-10-31T13:00:00.000000+00:00"),
+        ("revision", "claim_id", str(uuid4())),
+        ("revision", "action_kind", "CORRECTION"),
+        ("revision", "disposition", "INVALID"),
+        ("revision", "evidence_version", 2),
+        ("revision", "raw_evidence_json", "{}"),
+        ("revision", "validation_details_json", "[]"),
+        ("revision", "submitted_at", "other"),
+        ("revision", "invoice_date", "2025-10-31"),
+        ("revision", "requested_reimbursement", "999"),
+        ("revision", "invoice_item_amount", "1"),
+        ("revision", "reimbursement_category", "BROADBAND"),
+        ("stored", "event_kind", "OTHER"),
+        ("stored", "from_status", "NEED_INFO"),
+        ("stored", "to_status", "NEED_INFO"),
+        ("stored", "evidence_version", 2),
+        ("stored", "revision_id", str(uuid4())),
+        ("stored", "claim_id", str(uuid4())),
+        ("stored", "evaluation_id", "other"),
+        ("stored", "occurred_at", "other"),
+        ("stored", "details_json", '{"state_version":true}'),
+        ("revision", None, None),
+        ("stored", None, None),
+    ],
+)
+def test_immutable_history_consistency(connection, monkeypatch, target, field, value):
+    first = public(connection)
+    query = admission._one
+
+    def corrupt(connection, sql, parameters):
+        row = query(connection, sql, parameters)
+        match = (
+            target == "event"
+            and parameters == (first.event_id,)
+            or target == "stored"
+            and parameters == (first.initial_storage_event_id,)
+            or target == "revision"
+            and "FROM claim_revisions" in sql
+        )
+        if match:
+            return None if field is None else dict(row) | {field: value}
+        return row
+
+    monkeypatch.setattr(admission, "_one", corrupt)
+    before = snapshot(connection)
+    with pytest.raises(MalformedOperationReceipt):
+        public(connection, operation_id=first.operation_id)
+    assert snapshot(connection) == before
+
+
+@pytest.mark.parametrize("incoming_incomplete", [False, True])
+def test_incomplete_precedes_raw_text_conflict(connection, incoming_incomplete):
+    enum = ReimbursementCategory.WELLNESS
+    raw = payload(reimbursement_category="WELLNESS" if incoming_incomplete else enum)
+    first = public(connection, raw_input=raw)
+    other = payload(
+        invoice_item_name="different",
+        reimbursement_category=enum if incoming_incomplete else "WELLNESS",
+    )
+    with pytest.raises(UnverifiableReplayConflict):
+        public(connection, operation_id=first.operation_id, raw_input=other)
+
+
+def test_unrelated_event_precedes_bad_details_and_complete_conflict(connection):
+    first = public(connection)
+    with pytest.raises(OperationIdConflict):
+        public(connection, operation_id=first.initial_storage_event_id)
+    for raw in (
+        payload(invoice_item_name="different"),
+        dict(reversed(list(payload().items()))),
+    ):
+        with pytest.raises(OperationIdConflict) as caught:
+            public(connection, operation_id=first.operation_id, raw_input=raw)
+        assert type(caught.value) is OperationIdConflict
+
+
+@pytest.mark.parametrize(
+    "malformed", ['{"x":1,"x":2}', '{"x":NaN}', '{"x":Infinity}', "not json"]
+)
+def test_strict_json_rejects_duplicate_members_and_constants(malformed):
+    with pytest.raises(ValueError):
+        admission._strict_json(malformed)
+
+
+def test_complete_capture_grammar_and_literal_incomplete_text():
+    raw = {
+        "values": [
+            None,
+            True,
+            10**5000,
+            -1,
+            0.0,
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            Decimal("-0.0000"),
+            Decimal("NaN12"),
+            Decimal("sNaN"),
+            Decimal("Infinity"),
+            NOW.date(),
+            {"nested": '{"type":"incomplete"}'},
+        ]
+    }
+    assert admission._capture(admission.encode_raw_evidence(raw)) is False
+    raw["values"].append(raw)
+    assert admission._capture(admission.encode_raw_evidence(raw)) is True
+
+
+@pytest.mark.parametrize(
+    "node",
+    [
+        {"type": "int", "value": "01"},
+        {"type": "float", "value": "1.0"},
+        {"type": "float", "value": "nan", "bits": "0000000000000000"},
+        {"type": "decimal", "sign": True, "digits": [1], "exponent": 0},
+        {"type": "decimal", "sign": 0, "digits": [0, 1], "exponent": 0},
+        {"type": "date", "value": "20260101"},
+        {"type": "list", "items": {}},
+        {"type": "incomplete", "reason": "other", "python_type": "object"},
+        {"type": "incomplete", "reason": "unsupported_type", "python_type": " "},
+    ],
+)
+def test_bad_raw_node_grammar(node):
+    with pytest.raises((ValueError, TypeError)):
+        admission._capture_node(node)
+
+
+def test_unrecorded_rejections_can_be_retried(connection):
+    operation = str(uuid4())
+    assert (
+        public(
+            connection, operation_id=operation, raw_input=payload(employee_id="")
+        ).outcome
+        is admission.AdmissionOutcome.INVALID
+    )
+    owner = public(connection)
+    assert (
+        public(connection, operation_id=operation).outcome
+        is admission.AdmissionOutcome.DUPLICATE_CONFLICT
+    )
+    connection.execute(
+        "UPDATE claims SET status='CANCELLED' WHERE claim_id=?", (owner.claim_id,)
+    )
+    assert (
+        public(connection, operation_id=operation).outcome
+        is admission.AdmissionOutcome.ADMITTED
+    )
+
+
+def test_same_operation_two_connections_and_rollback(tmp_path):
+    path = tmp_path / "replay-concurrency.sqlite3"
+    initialize_database(path)
+    barrier, operation = Barrier(2), str(uuid4())
+
+    def submit(_):
+        with connect_database(path) as connection:
+            barrier.wait(timeout=5)
+            with write_transaction(connection):
+                return public(connection, operation_id=operation)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = list(pool.map(submit, range(2)))
+    assert first.claim_id == second.claim_id and first.replayed is not second.replayed
+    with connect_database(path) as connection:
+        assert tuple(len(rows) for rows in snapshot(connection)) == (1, 1, 2, 0)
+        operation = str(uuid4())
+        with pytest.raises(RuntimeError, match="rollback"):
+            with write_transaction(connection):
+                rolled = public(
+                    connection,
+                    operation_id=operation,
+                    raw_input=payload(invoice_number="next"),
+                )
+                raise RuntimeError("rollback")
+        with write_transaction(connection):
+            retried = public(
+                connection,
+                operation_id=operation,
+                raw_input=payload(invoice_number="next"),
+            )
+        assert not retried.replayed and retried.claim_id != rolled.claim_id
+
+
+def test_accepted_incomplete_field_name_is_unverifiable_not_malformed(connection):
+    class FieldName(str):
+        pass
+
+    raw = payload()
+    item = raw.pop("invoice_item_name")
+    raw[FieldName("invoice_item_name")] = item
+    first = public(connection, raw_input=raw)
+    before = snapshot(connection)
+    with pytest.raises(UnverifiableReplayConflict):
+        public(connection, operation_id=first.operation_id, raw_input=raw)
+    assert snapshot(connection) == before
+
+
+def test_negative_allowance_snapshot_replays_without_reassessment(
+    connection, monkeypatch
+):
+    seed(connection, "30001")
+    first = public(connection)
+    assert first.allowance.remaining == Decimal("-1.00")
+    monkeypatch.setattr(
+        admission,
+        "assess_candidate_allowance",
+        lambda *a, **k: pytest.fail("No reassessment"),
+    )
+    assert public(connection, operation_id=first.operation_id) == replace(
+        first, replayed=True
+    )
+
+
+@pytest.mark.parametrize("target", ["root", "result", "capture"])
+def test_duplicate_json_member_in_recognized_receipt(connection, monkeypatch, target):
+    producer = admission._receipt_json
+
+    def duplicated(result, raw):
+        if target == "capture":
+            raw = raw[:-1] + ',"version":1}'
+        text = producer(result, raw)
+        if target == "root":
+            text = text[:-1] + ',"version":1}'
+        elif target == "result":
+            text = text.replace('"replayed":false', '"replayed":false,"replayed":false')
+        return text
+
+    monkeypatch.setattr(admission, "_receipt_json", duplicated)
+    first = public(connection)
+    with pytest.raises(MalformedOperationReceipt):
+        public(
+            connection,
+            operation_id=first.operation_id,
+            raw_input=payload(reimbursement_category=ReimbursementCategory.WELLNESS),
+        )
+
+
+@pytest.mark.parametrize(
+    "category,change",
+    [
+        ("BROADBAND", "month"),
+        ("BUSINESS_HOTEL", "cap"),
+        ("BUSINESS_HOTEL", "period"),
+        ("WELLNESS", "version"),
+    ],
+)
+def test_snapshot_relationships_and_malformed_before_stored_incomplete(
+    connection, monkeypatch, category, change
+):
+    producer = admission._receipt_json
+    raw = payload(reimbursement_category=ReimbursementCategory(category))
+
+    def altered(result, evidence):
+        receipt = json.loads(producer(result, evidence))
+        allowance = receipt["result"]["allowance"]
+        if change == "month":
+            allowance["period"]["month"] = 9
+        elif change == "cap":
+            allowance["cap"] = "1"
+        elif change == "period":
+            allowance["period"] = {"kind": "ANNUAL", "year": 2026, "month": None}
+        else:
+            receipt["version"] = True
+        return json.dumps(receipt)
+
+    monkeypatch.setattr(admission, "_receipt_json", altered)
+    first = public(connection, raw_input=raw)
+    with pytest.raises(MalformedOperationReceipt):
+        public(connection, operation_id=first.operation_id, raw_input=raw)
 
 
 @pytest.mark.parametrize("action", ["FAIL", "ROLLBACK"])
