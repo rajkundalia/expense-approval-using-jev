@@ -1340,6 +1340,141 @@ capture, dispatch, retries and recovery; outcome application and final financial
 enforcement; J3/J4; and API/UI integration remain deferred. Milestone 9 adds no
 schema, dependency, Settings, semantic-definition or threshold-default changes.
 
+### Milestone 10 — Deterministic Initial-Claim Admission
+
+Slices 1–3 are independently reviewed, committed and formally complete through
+`768367eb061dfd44df83a53199dd40a17c2d9853`. This section documents their accepted
+implementation. Documentation and formal Milestone 10 closure remain separate gates.
+
+**Scope and public interface.** `expense_approval.initial_admission` completes
+deterministic admission for a new initial claim, ending before semantic evaluation.
+Earlier milestone deferral statements describe their historical checkpoints;
+revision and response admission remain separate responsibilities.
+
+```python
+def admit_initial_claim(
+    connection: sqlite3.Connection,
+    *,
+    operation_id: str,
+    raw_input: dict[str, object],
+    submitted_at: datetime,
+) -> InitialAdmissionResult:
+    ...
+```
+
+Supply a connection from `connect_database()` inside a caller-owned
+`write_transaction()` (`BEGIN IMMEDIATE`), with standard text decoding. An active
+transaction alone does not prove the required transaction mode. Generate one
+canonical UUID4 operation ID per logical submission and retain it for retries.
+Supply a complete built-in input dictionary under the existing `ClaimInput`
+contract and a trusted aware submission instant. Keep input stable through capture
+and preparation. The instant supplies the original UTC timestamp and India business
+date; invoice eligibility uses that original date.
+
+Fresh admission captures evidence once and validates once through shared private
+preparation. SQL insertion uses detached projections. The existing public
+`insert_initial_claim()` remains a storage-only helper; its public contract is
+preserved and it does not establish complete admission.
+
+`AdmissionOutcome` and `AdmissionReason` are controlled enums.
+`InitialAdmissionResult` and `ValidationIssue` are frozen/slotted values with
+validated contracts. Structural diagnostics use fixed field locations, controlled
+codes and useful messages without submitted values or unknown field names.
+Invalid internal arguments and unexpected technical/dependency failures raise
+errors rather than becoming reimbursement outcomes.
+
+**Outcomes and persisted state.**
+
+| Outcome | Persistence | Claim status | Evidence / state version |
+| --- | --- | --- | --- |
+| `INVALID` | No claim, revision, event or receipt | None created | Not applicable |
+| `DUPLICATE_CONFLICT` | No candidate records or receipt | None created | Not applicable |
+| `POLICY_RESTRICTION` | Initial accepted evidence, storage event and restriction event/receipt | `POLICY_RESTRICTION` | `1 / 2` |
+| `ADMITTED` | Initial accepted evidence, storage event and admission event/receipt | SQL `NULL` | `1 / 1` |
+
+`INVALID` covers structural, money and invoice-window rejection.
+A valid, nonconflicting request exceeding remaining allowance persists
+`POLICY_RESTRICTION` with reason `INITIAL_ALLOWANCE_EXCEEDED` and the financial
+snapshot. `ADMITTED` is a function outcome, not a new lifecycle status.
+Both persisted branches retain zero counters and no outstanding question.
+Neither creates evaluations or assigns `PROCESSABLE`.
+
+**Transactions, identity and allowance.** The caller owns commit and rollback;
+returned writes are provisional until commit. A local savepoint joins initial
+storage, allowance assessment, any restriction update and the decision
+event/receipt. Ordinary operation failures roll back the candidate and preserve
+earlier caller work. Transaction-wide aborts or commit failures can roll back the
+outer transaction. Lock contention propagates; there is no automatic retry loop.
+
+Initial insertion atomically acquires the normalized employee/merchant/invoice/line
+key through the existing partial unique index. Only a claim-INSERT integrity
+failure with the exact identity constraint diagnostic and a corroborating blocking
+owner becomes `DUPLICATE_CONFLICT`; unrelated failures propagate. Duplicate
+protection precedes allowance assessment. An admitted `NULL` claim holds identity;
+an initial restriction releases it when committed.
+
+Allowance assessment reuses the existing exact INR calculations, selected policy,
+normalized employee and invoice-calendar period. Only `PROCESSABLE` claims
+contribute consumption. Uncapped policies retain their existing behavior.
+Admission never reduces a request, reserves allowance or consumes it. Different
+lines can pass admission against the same remaining balance; final serialized
+processing must recheck eligibility, duplicates and allowance.
+
+**Durable receipts and replay.** Persisted outcomes append
+`INITIAL_CLAIM_ADMITTED` or `INITIAL_CLAIM_RESTRICTED`, using the operation ID as
+event ID. Their event details contain a version-1 `initial-admission-receipt`
+with the exact captured request, original result, financial snapshot and immutable
+initial revision/storage-event references.
+
+Replay validates exact receipt members/types, duplicate-free JSON, embedded
+evidence grammar, outcome/state relationships, immutable history and financial
+snapshot consistency. It does not reconstruct historical consumption or reassess
+current allowance. Classification precedes request equality:
+
+- An unrelated event at the operation ID raises `OperationIdConflict`.
+- A recognized malformed or inconsistent receipt raises `MalformedOperationReceipt`.
+- Otherwise, incomplete capture on either side raises `UnverifiableReplayConflict`,
+  even when encoded text differs.
+- Complete unequal capture raises `OperationIdConflict`; complete equal capture
+  returns the original result with only `replayed=True` changed.
+
+Equality preserves encoded field presence, ordering and value representations.
+Retry timestamps must be aware but are excluded from equality; replay returns the
+original submission timestamp/date and financial snapshot. Accepted representations
+can have incomplete capture, including some subclasses. Matching descriptors do
+not prove input identity, and no arbitrary-object reconstruction is provided.
+
+`INVALID` and `DUPLICATE_CONFLICT` have no durable receipts. Repeating them performs
+fresh validation and can produce a different outcome after circumstances change.
+They do not bind the operation ID; callers should use a new ID for changed requests.
+A rolled-back operation likewise has no durable admission date or result.
+
+**Historical admission and authority.** `INITIAL_CLAIM_STORED` alone establishes
+storage, not successful admission. A committed, validated admission event/receipt
+establishes historical admission for its identified initial evidence and snapshot.
+Storage-only claims are not retroactively admitted.
+
+Replay performs no writes, restores no earlier state and reacquires no identity.
+It remains historical after later revisions, cancellation, terminal outcomes or
+balance changes. Neither fresh admission nor replay grants current semantic
+execution authority or guarantees eventual processing. Future orchestration must
+establish its own current-state and execution prerequisites.
+
+**Accepted verification.** Accepted results with Python 3.12.14 and locked offline
+uv are 164 admission tests; 2,659 full pytest tests plus 7 historical subtests;
+26 historical unittest tests; repository-wide Ruff lint/format checks; applicable
+whitespace checks; and 19/19 protected archives. Approved content correspondence
+was preserved through staging and commits. These are accepted historical results,
+not runtime checks performed for this documentation proposal.
+
+**Deferred responsibilities.** Revision/response admission; correction and
+clarification counters/questions; inability-report action execution; historical
+J1 selection/reuse and threshold reassessment; semantic execution prerequisites;
+provider capture/dispatch/retries/recovery; evaluation orchestration; semantic
+outcome application and final financial enforcement; J3/J4; and API/UI integration
+remain deferred. Milestone 10 introduces no schema, dependency, configuration,
+semantic-definition or threshold-default changes.
+
 ### Repository inspection and authoritative design
 
 The authoritative working specification is present at
