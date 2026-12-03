@@ -1,4 +1,4 @@
-"""Revision-admission values and fresh ordinary admission; no replay execution."""
+"""Revision-admission values and fresh admission; no replay execution."""
 
 import sqlite3
 from dataclasses import dataclass
@@ -312,19 +312,20 @@ def admit_claim_revision(
     raw_input: dict[str, object],
     occurred_at: datetime,
 ) -> RevisionAdmissionResult:
-    """Admit a fresh ordinary correction in caller-owned BEGIN IMMEDIATE.
+    """Admit a fresh correction or counted response in caller-owned BEGIN IMMEDIATE.
 
     Use connect_database(), standard text decoding and write_transaction(). Keep
     input stable through capture/preparation. Returned writes are provisional
-    until commit and never authorize semantic execution. Counted actions are not
-    supported yet. Every existing operation event raises OperationIdConflict:
+    until commit and never authorize semantic execution. Counted responses require
+    an applicable open obligation and an available opportunity. Every existing
+    operation event raises OperationIdConflict:
     durable replay execution remains deferred, even for identical requests.
     """
     # Context imports these value contracts. Import execution only on invocation
     # so existing imports of either public module remain independent.
-    from expense_approval._revision_admission_store import _admit_ordinary_revision
+    from expense_approval._revision_admission_store import _admit_fresh_revision
 
-    return _admit_ordinary_revision(
+    return _admit_fresh_revision(
         connection,
         operation_id=operation_id,
         claim_id=claim_id,

@@ -881,6 +881,33 @@ class ActionAssessment:
                 raise ValueError("Assessment reason contradicts applicability.")
 
 
+def _assess_counted_action_eligibility(
+    *, context: RevisionContext, action: RevisionAction
+) -> ActionAssessment:
+    """Check declared response eligibility without examining candidate fields.
+
+    Value checks only: callers establish authoritative context through the
+    reader. Shared by fresh admission preflight and validated applicability.
+    """
+    if type(context) is not RevisionContext or type(action) is not RevisionAction:
+        raise TypeError("Eligibility requires exact context and action types.")
+    if action is RevisionAction.ORDINARY_CORRECTION:
+        raise ValueError("Counted eligibility requires a response action.")
+    obligation = context.obligation
+    if obligation is None or obligation.action is not action:
+        return ActionAssessment(
+            Applicability.ACTION_NOT_ALLOWED, RevisionReason.ACTION_CONTEXT_MISMATCH
+        )
+    counter = ACTION_COUNTER[action]
+    maximum = COUNTER_LIMITS[COUNTER_NAMES.index(counter)]
+    if getattr(context.state.counters, counter) == maximum:
+        return ActionAssessment(
+            Applicability.LIMIT_REACHED,
+            RevisionReason.RESPONSE_OPPORTUNITY_EXHAUSTED,
+        )
+    return ActionAssessment(Applicability.APPLICABLE, None)
+
+
 def assess_revision_action(
     *,
     context: RevisionContext,
@@ -915,18 +942,7 @@ def assess_revision_action(
         if supplied != _snapshot_fields(obligation):
             raise ValueError("Supplied current evidence contradicts the open context.")
     if action is not RevisionAction.ORDINARY_CORRECTION:
-        if obligation is None or obligation.action is not action:
-            return ActionAssessment(
-                Applicability.ACTION_NOT_ALLOWED, RevisionReason.ACTION_CONTEXT_MISMATCH
-            )
-        counter = ACTION_COUNTER[action]
-        maximum = COUNTER_LIMITS[COUNTER_NAMES.index(counter)]
-        if getattr(context.state.counters, counter) == maximum:
-            return ActionAssessment(
-                Applicability.LIMIT_REACHED,
-                RevisionReason.RESPONSE_OPPORTUNITY_EXHAUSTED,
-            )
-        return ActionAssessment(Applicability.APPLICABLE, None)
+        return _assess_counted_action_eligibility(context=context, action=action)
     if context.mode is ContextMode.TERMINAL_RESTRICTION:
         return ActionAssessment(
             Applicability.ACTION_NOT_ALLOWED, RevisionReason.ACTION_CONTEXT_MISMATCH

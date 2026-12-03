@@ -1,4 +1,4 @@
-"""Fresh ordinary admission persistence; no issuer, counted actions or replay."""
+"""Fresh revision/response admission persistence; no issuer or replay execution."""
 
 import json
 import sqlite3
@@ -20,6 +20,7 @@ from expense_approval.evidence import encode_raw_evidence
 from expense_approval.identity import normalize_identity_text
 from expense_approval.initial_admission import ValidationIssue, _validation_issue
 from expense_approval.revision_admission import (
+    ACTION_COUNTER,
     COUNTER_NAMES,
     PENDING_EVALUATION_REASON,
     RevisionAction,
@@ -36,7 +37,9 @@ from expense_approval.revision_context import (
     REVISION_RESTRICTED,
     Applicability,
     ContextMode,
+    ResponseConsumption,
     RevisionContext,
+    _assess_counted_action_eligibility,
     _revision_fields,
     assess_revision_action,
     read_active_revision_context,
@@ -360,17 +363,28 @@ def _guarded_update(
     if identity is not None:
         assignments += ",normalized_employee_id=?,normalized_merchant_name=?,normalized_invoice_number=?,invoice_line_number=?"
         values += identity
+    counter_guards = ""
+    counter_values: tuple[int, ...] = ()
+    for name in COUNTER_NAMES:
+        previous_count = getattr(before.counters, name)
+        accepted_count = getattr(after.counters, name)
+        if accepted_count != previous_count:
+            assignments += f",{name}=?"
+            values += (accepted_count,)
+            counter_guards += f" AND {name}=?"
+            counter_values += (previous_count,)
     with closing(
         connection.execute(
             f"""UPDATE claims SET {assignments}
         WHERE claim_id=? AND status IS ? AND status IN ('NEED_INFO','HUMAN_REVIEW')
-          AND current_evidence_version=? AND state_version=?""",
+          AND current_evidence_version=? AND state_version=?{counter_guards}""",
             (
                 *values,
                 before.anchor.claim_id,
                 before.anchor.status,
                 before.anchor.evidence_version,
                 before.anchor.state_version,
+                *counter_values,
             ),
         )
     ) as cursor:
@@ -378,7 +392,7 @@ def _guarded_update(
             raise RuntimeError("Guarded revision admission did not update one claim.")
 
 
-def _admit_ordinary_revision(
+def _admit_fresh_revision(
     connection: sqlite3.Connection,
     *,
     operation_id: str,
@@ -402,8 +416,6 @@ def _admit_ordinary_revision(
     _text(context_event_id)
     if type(action) is not RevisionAction:
         raise TypeError("Admission requires a RevisionAction.")
-    if action is not RevisionAction.ORDINARY_CORRECTION:
-        raise ValueError("Only ordinary correction admission is implemented.")
     if expected_status is not None and (
         type(expected_status) is not str
         or expected_status
@@ -461,6 +473,7 @@ def _admit_ordinary_revision(
         result = _admit_captured(
             connection,
             operation_id=operation_id,
+            action=action,
             request=request,
             raw_input=raw_input,
             timestamp=timestamp,
@@ -484,6 +497,7 @@ def _admit_captured(
     connection: sqlite3.Connection,
     *,
     operation_id: str,
+    action: RevisionAction,
     request: dict[str, Any],
     raw_input: dict[str, object],
     timestamp: str,
@@ -513,7 +527,7 @@ def _admit_captured(
         )
         result = RevisionAdmissionResult(
             operation_id,
-            RevisionAction.ORDINARY_CORRECTION,
+            action,
             outcome,
             reason,
             before,
@@ -557,6 +571,14 @@ def _admit_captured(
     context, authoritative_id = lookup.context, lookup.event_id
     if lookup.reason_code is not None:
         return reject(RevisionOutcome.ACTION_NOT_ALLOWED, lookup.reason_code)
+    # Declared response matching and limits need no candidate values. Ordinary
+    # field-based applicability still follows structural parsing below.
+    if action is not RevisionAction.ORDINARY_CORRECTION:
+        eligibility = _assess_counted_action_eligibility(context=context, action=action)
+        if eligibility.applicability is Applicability.LIMIT_REACHED:
+            return reject(RevisionOutcome.LIMIT_REACHED, eligibility.reason_code)
+        if eligibility.applicability is not Applicability.APPLICABLE:
+            return reject(RevisionOutcome.ACTION_NOT_ALLOWED, eligibility.reason_code)
     try:
         candidate = ClaimInput.model_validate(raw_input)
     except ValidationError as error:
@@ -577,10 +599,12 @@ def _admit_captured(
         )
     applicability = assess_revision_action(
         context=context,
-        action=RevisionAction.ORDINARY_CORRECTION,
+        action=action,
         current=current,
         candidate=candidate,
     )
+    if applicability.applicability is Applicability.LIMIT_REACHED:
+        return reject(RevisionOutcome.LIMIT_REACHED, applicability.reason_code)
     if applicability.applicability is not Applicability.APPLICABLE:
         return reject(RevisionOutcome.ACTION_NOT_ALLOWED, applicability.reason_code)
     # Structural parsing supplies the values used by applicability. Separate
@@ -608,10 +632,21 @@ def _admit_captured(
     assessment = assess_candidate_allowance(connection, candidate=candidate)
     restricted = assessment.outcome is AllowanceOutcome.EXCEEDS_ALLOWANCE
     attempted_id = str(uuid4())
+    counted = action is not RevisionAction.ORDINARY_CORRECTION
     carry_open = (
-        context.mode is ContextMode.OPEN_EMPLOYEE_ACTION
+        not counted
+        and context.mode is ContextMode.OPEN_EMPLOYEE_ACTION
         and not applicability.supersedes_question
     )
+    counters = before.counters
+    consumption = context.consumption
+    if counted and not restricted:
+        counter = ACTION_COUNTER[action]
+        previous_count = getattr(before.counters, counter)
+        counters = replace(before.counters, **{counter: previous_count + 1})
+        consumption = ResponseConsumption(
+            context.obligation, operation_id, previous_count, previous_count + 1
+        )
     after = replace(
         before,
         anchor=replace(
@@ -629,6 +664,7 @@ def _admit_captured(
         question_event_id=before.question_event_id
         if carry_open and not restricted
         else None,
+        counters=counters,
     )
     successor = RevisionContext(
         after,
@@ -638,13 +674,13 @@ def _admit_captured(
         if carry_open
         else ContextMode.AWAITING_EVALUATION,
         context.obligation if carry_open and not restricted else None,
-        None if restricted else context.consumption,
+        None if restricted else consumption,
         authoritative_id,
         context.last_semantic_decision_event_id,
     )
     result = RevisionAdmissionResult(
         operation_id,
-        RevisionAction.ORDINARY_CORRECTION,
+        action,
         RevisionOutcome.POLICY_RESTRICTION if restricted else RevisionOutcome.ADMITTED,
         RevisionReason.REVISION_ALLOWANCE_EXCEEDED
         if restricted

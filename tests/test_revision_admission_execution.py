@@ -750,7 +750,6 @@ def test_malformed_context_propagates_without_creating_an_operation(connection):
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"action": RevisionAction.SEMANTIC_RESPONSE},
         {"action": "ORDINARY_CORRECTION"},
         {"operation_id": "invalid"},
         {"expected_evidence_version": True},
