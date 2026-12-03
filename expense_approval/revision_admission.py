@@ -1,6 +1,8 @@
-"""Revision-admission values only; no admission, mutation or replay execution."""
+"""Revision-admission values and fresh ordinary admission; no replay execution."""
 
+import sqlite3
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
@@ -295,3 +297,42 @@ class RevisionAdmissionResult:
     @property
     def event_id(self) -> str:
         return self.operation_id
+
+
+def admit_claim_revision(
+    connection: sqlite3.Connection,
+    *,
+    operation_id: str,
+    claim_id: str,
+    action: RevisionAction,
+    expected_status: str | None,
+    expected_evidence_version: int,
+    expected_state_version: int,
+    context_event_id: str,
+    raw_input: dict[str, object],
+    occurred_at: datetime,
+) -> RevisionAdmissionResult:
+    """Admit a fresh ordinary correction in caller-owned BEGIN IMMEDIATE.
+
+    Use connect_database(), standard text decoding and write_transaction(). Keep
+    input stable through capture/preparation. Returned writes are provisional
+    until commit and never authorize semantic execution. Counted actions are not
+    supported yet. Every existing operation event raises OperationIdConflict:
+    durable replay execution remains deferred, even for identical requests.
+    """
+    # Context imports these value contracts. Import execution only on invocation
+    # so existing imports of either public module remain independent.
+    from expense_approval._revision_admission_store import _admit_ordinary_revision
+
+    return _admit_ordinary_revision(
+        connection,
+        operation_id=operation_id,
+        claim_id=claim_id,
+        action=action,
+        expected_status=expected_status,
+        expected_evidence_version=expected_evidence_version,
+        expected_state_version=expected_state_version,
+        context_event_id=context_event_id,
+        raw_input=raw_input,
+        occurred_at=occurred_at,
+    )
