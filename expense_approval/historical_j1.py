@@ -1,15 +1,17 @@
-"""Historical J1 value contracts; end-to-end resolution is not yet exposed.
+"""Read-only historical J1 resolution and immutable value contracts.
 
 Construction checks local relationships, never database provenance, admission,
 execution permission or outcome-application authority.
 """
 
+import sqlite3
 from dataclasses import dataclass
 from enum import StrEnum
 from fractions import Fraction
 
 from expense_approval.semantic_requests import EvidenceAnchor, _validate_identifier
 from expense_approval.semantic_responses import InterpretedChoice
+from expense_approval.settings import Settings
 
 
 class TargetAnchorConflict(ValueError):
@@ -255,3 +257,22 @@ class J1HistoryResolution:
             or len({ref.revision_id for ref in interval}) != len(interval)
         ):
             raise ValueError("Evidence interval contradicts source/target references.")
+
+
+def resolve_historical_j1(
+    connection: sqlite3.Connection, *, target: EvidenceAnchor, settings: Settings
+) -> J1HistoryResolution:
+    """Resolve historical J1 applicability in the caller's consistent snapshot.
+
+    Requires standard text decoding and an explicit caller-owned transaction;
+    a deferred read transaction suffices. No writes, connection-setting changes,
+    commits or rollbacks occur. Observations can include pending caller work and
+    establish neither committed durability nor future freshness. Terminal targets
+    remain descriptively assessable. Source lifecycle coordinates retain their
+    trusted-persistence meaning; no admission, execution or application permission
+    is established. Effective thresholds reassess reliability, not past settings.
+    """
+    # Private acquisition/selection modules depend on the contracts above.
+    from expense_approval._historical_j1_resolver import _resolve_historical_j1
+
+    return _resolve_historical_j1(connection, target=target, settings=settings)

@@ -242,7 +242,7 @@ def test_contracts_reject_contradictory_intervals_and_values(changes):
         resolution(**changes)
 
 
-def test_same_evidence_reference_with_later_state_and_no_public_incomplete_resolver():
+def test_same_evidence_reference_with_later_state_and_public_resolver():
     target = replace(SOURCE, status="PROCESSABLE", state_version=5)
     value = resolution(target_anchor=target, evidence_interval=(INTERVAL[0],))
     assert value.source_anchor.status is None
@@ -251,7 +251,7 @@ def test_same_evidence_reference_with_later_state_and_no_public_incomplete_resol
         with pytest.raises(FrozenInstanceError):
             setattr(obj, attr, None)
         assert not hasattr(obj, "__dict__")
-    assert not hasattr(history, "resolve_historical_j1")
+    assert callable(history.resolve_historical_j1)
     assert "claim-sensitive" not in repr(value)
 
 
