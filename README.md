@@ -1475,6 +1475,169 @@ outcome application and final financial enforcement; J3/J4; and API/UI integrati
 remain deferred. Milestone 10 introduces no schema, dependency, configuration,
 semantic-definition or threshold-default changes.
 
+### Milestone 11 — Deterministic Existing-Claim Revision and Response Admission
+
+Implementation Slices 1–4 are independently approved and committed through
+`33da6ddcbdfff3e44470ed039e39f8ed147d5a38`. This section documents that accepted
+implementation; documentation review and formal milestone closure remain separate
+gates. Earlier milestone deferral statements describe their historical checkpoints.
+
+**Public interface and caller contract.**
+`expense_approval.revision_admission.admit_claim_revision()` admits a complete
+replacement for an existing editable claim or replays a recorded operation. Supply
+the connection, canonical UUID4 `operation_id`, `claim_id`, `RevisionAction`,
+`expected_status`, positive exact-integer `expected_evidence_version` and
+`expected_state_version`, caller assertion `context_event_id`, built-in dictionary
+`raw_input`, and trusted aware `occurred_at`. Retain the operation ID for retries
+and keep input stable through capture and preparation.
+
+Use `connect_database()` with standard text decoding inside caller-owned
+`write_transaction()` (`BEGIN IMMEDIATE`). An active transaction alone does not
+prove its mode. The caller owns commit/rollback, and returned writes remain
+provisional until commit. The retained original India submission date governs
+invoice eligibility; a correction timestamp does not move its bounds.
+`RevisionAdmissionResult` is an immutable historical value with controlled
+outcome/reason, before/after state, counters, context/revision references and
+applicable diagnostics/allowance snapshot. Wrong internal arguments, missing claims
+and unexpected technical failures raise errors. `correct_claim()` retains its
+storage-only contract and does not establish application admission.
+
+**Authoritative context and actions.** `revision_context` validates version-1
+context envelopes against accepted evidence, claim state, counters, question
+pointer and complete recognized predecessor history. The caller's context ID is a
+concurrency assertion, not an authority selector. Admission independently finds the
+unique recognized transition ending at the current state. Missing/detached context,
+a mismatching assertion or unsupported required evidence produces an audited
+`ACTION_NOT_ALLOWED`; malformed or contradictory recognized context raises
+`MalformedAdmissionContext`. A legacy storage correction detaches application
+context until a future authorized producer explicitly establishes it again.
+
+An open obligation records a stable identity, action family, controlled originating
+reason, origin event/evidence and applicable field snapshot. Semantic obligations
+also retain the exact question text/revision and corresponding earlier evidence.
+Neither reason strings nor opaque evaluation records establish response authority.
+
+| Declared action | Applicable request | Counter / maximum | Fields protected from ordinary correction while this response is outstanding or consumed |
+| --- | --- | --- | --- |
+| `ORDINARY_CORRECTION` | Otherwise applicable uncounted correction | None | Must respect the active or consumed action's field group |
+| `UNCERTAIN_ITEM_RESPONSE` | Unreliable J1 item correction | `uncertain_item_corrections` / 1 | Item name and reimbursement category |
+| `RELIABLE_ITEM_RESPONSE` | Reliable insufficient-information or mixed-item correction | Shared `reliable_item_corrections` / 1 | Item name/category; mixed-item requests also protect item amount |
+| `CATEGORY_RESPONSE` | Reliable J1 category mismatch | `category_corrections` / 2 | Item name and reimbursement category |
+| `SEMANTIC_RESPONSE` | Applicable outstanding purpose question | `semantic_responses` / 2 | Employee justification |
+
+Applicability compares validated values with accepted evidence, not raw encoding
+differences. A counted response may change multiple fields or explicitly leave
+values unchanged; acceptance consumes only its declared, matching action. Employee
+intent is a trusted-caller responsibility and is not inferred from prose. Wrong
+action/context pairings and protected ordinary edits are rejected without silent
+reclassification. Reliable insufficient/mixed labels share one counter; identity,
+category, period and label changes never reset any counter.
+
+All four counters use acceptance-based accounting: only evidence accepted after
+all deterministic checks increments the designated counter once. Invalid,
+duplicate, stale, inadmissible and allowance-failed attempts increment none.
+An applicable request with no opportunity remaining returns event-only
+`LIMIT_REACHED / RESPONSE_OPPORTUNITY_EXHAUSTED`, preserving the claim and context.
+Exhaustion does not itself establish an unresolved semantic outcome or trigger
+`HUMAN_REVIEW`. Acceptance at the limit remains accepted, even if later evaluation
+fails technically; retry/replay never recounts it.
+
+**Validation, identity and outcomes.** Basic argument checks and one raw capture
+precede operation lookup; replay is resolved before fresh guards. Fresh admission
+checks expected status/evidence/state, editability (`NEED_INFO` or `HUMAN_REVIEW`)
+and authoritative context first. Counted action matching and opportunity checks
+precede structural candidate validation, including for malformed submissions.
+Ordinary corrections undergo structural validation before validated-field
+applicability; applicability precedes invoice-date eligibility. Thus a protected
+ordinary edit with an out-of-window date is an event-only action rejection, while
+an otherwise eligible invalid date is `INVALID` with a failed revision.
+
+Candidate duplicate protection precedes allowance assessment. Accepted identity
+changes also use the guarded UPDATE and existing partial unique index. Only the
+specific identity constraint failure corroborated by another blocking owner is
+translated to `DUPLICATE_CONFLICT`; unrelated integrity failures propagate.
+Allowance assessment uses the candidate employee, category, invoice period and
+requested amount, without reservation, consumption or silent amount reduction.
+
+| Outcome | Immutable records and current-state effect |
+| --- | --- |
+| `ADMITTED` | Accepted candidate revision; evidence and state each advance once; editable status retained; exact applicable counter delta and successor context |
+| `POLICY_RESTRICTION` | Unversioned `ALLOWANCE_FAILURE` candidate and financial snapshot; retain last valid evidence and identity projections; advance only state, increment no counter, set `REVISION_ALLOWANCE_EXCEEDED` and explicit `TERMINAL_RESTRICTION` context |
+| `INVALID`, `DUPLICATE_CONFLICT`, `STALE` | Unversioned failed revision, diagnostics and event/receipt; preserve the claim and context |
+| `NOT_EDITABLE`, `ACTION_NOT_ALLOWED`, `LIMIT_REACHED` | Event/receipt only; no revision or claim/context transition |
+
+An ordinary correction carrying an open obligation preserves its request reason,
+stable provenance and applicable question pointer. An ordinary item/category edit
+superseding a purpose question requires unchanged justification: it clears current
+question applicability without semantic counting. Other ordinary corrections with
+no open request enter or remain `AWAITING_EVALUATION` without inventing consumption.
+
+An accepted counted response consumes the exact original obligation, enters
+`AWAITING_EVALUATION`, clears the active question pointer and retains immutable
+consumption provenance, including the earlier semantic question/evidence. Awaiting
+states use `REVISION_ADMITTED_PENDING_EVALUATION`. With consumption, ordinary edits
+must stay outside the consumed action's protected group and preserve that descriptor;
+without consumption, otherwise valid ordinary edits are allowed. Neither awaiting
+case offers a new response opportunity. Restriction clears active obligation,
+consumption and question members while preserving predecessor history. Its terminal
+status releases the old blocking key; retained identity projections are not ownership.
+
+**Durable historical replay and integrity.** Every recorded outcome has a version-1
+`revision-admission-receipt` under its operation event ID. Receipts bind the exact
+request, observed before/after states, identities, original submission metadata,
+contexts, diagnostics and applicable financial snapshot to immutable records.
+Restriction uses a separate linked attempt event for the unversioned failed
+candidate; its main transition references retained accepted evidence.
+
+Validation checks duplicate-free JSON, exact members/types, capture grammar,
+outcome-specific event/revision/context relationships, counter deltas and exact
+financial arithmetic/policy-period correspondence. Duplicate-owner corroboration
+rejects references contradicted by every accepted historical identity; matching or
+unverifiable owner evidence does not prove contradiction. It never requires the
+recorded owner still to block the key or reconstructs unsupported ownership facts.
+
+After basic argument/capture checks, revision replay applies this precedence:
+
+1. Unrelated operation event: `OperationIdConflict`.
+2. Recognized malformed or inconsistent receipt: `MalformedOperationReceipt`.
+3. Different claim, action, expected guards or context assertion: `OperationIdConflict`.
+4. Otherwise incomplete capture on either side: `UnverifiableReplayConflict`.
+5. Complete unequal capture: `OperationIdConflict`.
+6. Complete equivalent request: original result with only `replayed=True` changed.
+
+Capture equality preserves field presence, ordering and value representations.
+The retry timestamp must be aware but is excluded from equality. Replay reads
+immutable history rather than current claim state, identity ownership or allowance
+consumption. Later revisions, context changes, cancellation, restriction, ownership
+changes and balance changes do not replace the historical result. Replay performs
+no writes, counter increments, context transitions, identity reacquisition or fresh
+financial assessment, and restores no past state.
+
+**Atomicity and boundaries.** Local savepoints join guarded mutation, evidence,
+counters, context, audit and receipt. Ordinary operation failures preserve earlier
+caller work; transaction-wide aborts and commit failures can roll back the outer
+transaction. Original errors propagate. Separate SQLite writers serialize:
+competing distinct operations on the same guarded claim observe stale guards;
+equivalent same-operation requests replay committed receipts, and rollback permits
+a fresh attempt. No remote
+calls occur inside write transactions and no automatic retry loop is provided.
+
+Admission and replay establish neither current semantic execution authorization
+nor evaluation outcome application. They do not assign `PROCESSABLE`, reserve or
+consume allowance, or replace final serialized eligibility, duplicate and allowance
+enforcement. Inputs remain unverified employee statements. Deferred responsibilities
+include question/context issuance; semantic outcome application; inability-report
+execution; historical J1 selection/reuse and threshold reassessment; semantic
+execution prerequisites; provider adapters, dispatch/recovery and orchestration;
+final atomic financial consumption; J3/J4; and API/UI integration. No schema or
+dependency change was introduced.
+
+**Accepted verification.** The committed Slice 4 baseline passed 3,245 full pytest
+tests plus 7 historical subtests, repository-wide Ruff lint/format checks for
+44 eligible files and Git whitespace checks using locked offline uv where applicable.
+These are accepted historical results, not runtime checks rerun for this README-only
+step. All 19 protected archives remain unchanged.
+
 ### Repository inspection and authoritative design
 
 The authoritative working specification is present at
