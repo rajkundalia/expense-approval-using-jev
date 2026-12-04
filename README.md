@@ -1638,6 +1638,126 @@ tests plus 7 historical subtests, repository-wide Ruff lint/format checks for
 These are accepted historical results, not runtime checks rerun for this README-only
 step. All 19 protected archives remain unchanged.
 
+### Milestone 12 — Evidence-Bound Historical J1 Applicability and Reuse Resolution
+
+Implementation Slices 1–3 are independently approved and committed through
+`2e2744dff6cdc5fd8585f865bea3f60551e501a4`. This section documents that accepted
+implementation; documentation review and formal milestone closure remain separate
+gates. Earlier milestone deferral statements retain their historical meaning.
+
+**Public interface and snapshot contract.**
+`expense_approval.historical_j1.resolve_historical_j1(connection, *, target, settings)`
+returns an immutable `J1HistoryResolution` for a supplied `EvidenceAnchor` and
+`Settings`. Use `connect_database()` with standard text decoding in an explicit,
+caller-owned consistent transaction snapshot. A deferred read transaction is
+sufficient; `BEGIN IMMEDIATE` is not required. The resolver performs no writes,
+changes no connection settings and never commits or rolls back. Observations may
+include pending caller work and do not prove committed durability or future
+freshness. Terminal targets remain descriptively assessable.
+
+The target must exactly match the snapshot's current claim, accepted revision,
+evidence version, status and state version. A mismatch raises
+`TargetAnchorConflict`; a missing claim raises `LookupError`.
+
+**Evidence and provenance (F3).** The private reader independently corroborates
+source claim/revision/evidence references and accepted disposition against
+immutable `claim_revisions`, available captured item/category fields against the
+request, and every required accepted version through the target. Evaluation-row
+and request-snapshot agreement establishes internal consistency. Source expected
+status/state remain trusted-persistence assertions with validated domains,
+snapshot agreement and independently non-later coordinates; they do not prove the
+claim occupied that lifecycle state when the call began. Accepted storage does
+not prove application admission or authorized inference, and `APPLIED` metadata
+does not prove guarded outcome application. No complete lifecycle reconstruction
+or provider authentication is performed.
+
+**Continuity, precedence and selection (F1).** Relevant inputs are exact item-name
+text and selected category, without trimming or case-folding. Inspect every
+accepted revision from source through target: change-away-and-back invalidates
+the earlier result; unrelated changes and failed unversioned attempts do not
+independently break continuity. An intervening accepted `UNCERTAIN_ITEM_RESPONSE`,
+`RELIABLE_ITEM_RESPONSE` or `CATEGORY_RESPONSE` is a barrier even with unchanged
+values. Exclude the source revision itself from barrier checks. `SEMANTIC_RESPONSE`
+alone does not break unchanged J1 continuity.
+
+Across each complete required interval: recognized malformed/contradictory history
+raises `MalformedHistoricalJ1History`; otherwise a demonstrated change/barrier
+excludes the candidate; otherwise unsupported required evidence leaves continuity
+unproven; otherwise continuity is established. Unsupported evidence cannot hide a
+later change, barrier or integrity failure. Contradictions anywhere in the
+inspected candidate scope raise even when another attempt could succeed.
+
+Candidates are same-claim J1 attempts whose source evidence and expected state
+versions are each no later than the target. Exclude demonstrated discontinuities,
+then select by descending evidence version, descending expected state version,
+descending normalized start instant and ascending evaluation ID. IDs assert no
+chronology; completion time does not rank attempts. Potentially applicable
+unsupported attempts remain candidates. Selection precedes success/reliability
+assessment, with no favorable fallback after a selected pending, failed, stale,
+incompatible, unsupported or unreliable attempt. Other claims/kinds and
+later-coordinate attempts remain outside scope.
+
+**Profile, historical roles and effective reliability.** Compatibility requires the
+exact fixed J1 model, question revision/name, instructions, state shape and ordered
+category definitions from `semantic_requests`. A known different model/revision
+is incompatible; unknown snapshot formats/versions remain unsupported. Recognized
+claims to the fixed profile that contradict its definitions are malformed history.
+Required snapshot, continuity and profile checks precede historical-role and
+completion/response assessment. Terminal source states and J1 `DIAGNOSTIC` roles
+are ineligible; `STALE` remains ineligible even after later input equality.
+Eligible source roles are status `None`, `NEED_INFO` and `HUMAN_REVIEW`.
+
+The existing response interpreter reassesses the selected supported response using
+supplied effective `Settings`: confidence and top-two margin use exact `Fraction`
+arithmetic and inclusive threshold comparisons. Historical thresholds were not
+persisted or reconstructed; tightening/loosening current settings can change reuse
+eligibility without changing stored history or defaults.
+
+**Results and distinct findings (F2/F4).** Every result retains the target and exact
+effective thresholds. Selected ID/source are present together, with the complete
+examined accepted-evidence interval and original source anchor; interval presence
+does not claim every captured field was supported. Only `RESOLVED` contains an
+`InterpretedChoice`, retaining its original request anchor and effective thresholds.
+
+| Outcome / reason family | Historically applicable | Reuse eligible | Satisfies J1 prerequisite for J2 |
+| --- | --- | --- | --- |
+| `NO_APPLICABLE_RESULT`: no candidate/continuous candidate, incompatible profile, ineligible role, stale/pending/technical failure, or F4 missing/invalid response | False | False | False |
+| `UNSUPPORTED_EVIDENCE`: unsupported target/request/continuity or F4 unsupported response | False | False | False |
+| `RESOLVED / UNRELIABLE` | True | False | False |
+| `RESOLVED / RELIABLE_CATEGORY_MISMATCH` or `RELIABLE_NON_COVERED` | True | True | False |
+| `RESOLVED / RELIABLE_CATEGORY_MATCH` | True | True | True |
+
+No-candidate/all-excluded and unsupported-target results have no selected source
+or interval. Selected unsupported/unusable attempts retain those references but
+are not historically applicable semantic results. Reliable non-covered results
+include `OTHER`, `INSUFFICIENT_INFORMATION` and `MIXED_ITEMS`.
+
+F4 preserves `ResponseInterpretationError.reason` verbatim: `MISSING`/`INVALID`
+map to `NO_APPLICABLE_RESULT`, while `UNSUPPORTED` maps to `UNSUPPORTED_EVIDENCE`.
+For example, duplicate response members produce `DUPLICATE_KEY`, and response model
+mismatch produces `MODEL_MISMATCH`. Contradictory persisted associations or
+recognized malformed request snapshots raise history-integrity errors instead.
+Unexpected SQLite, resource and internal failures propagate; they are not findings.
+
+**Authority and remaining boundaries.** Historical J1 prerequisite satisfaction
+for J2 establishes only reliable, continuous, compatible, matching covered J1
+history. It grants no current execution authorization, provider-dispatch permission
+or outcome-application authority. Admission, lifecycle/counter mutation,
+question/context issuance, inability-report execution, orchestration/recovery,
+final atomic financial enforcement/consumption, J3/J4 and API/UI integration remain
+outside this resolver. Inputs remain unverified employee statements. No schema or
+dependency changes were introduced. GitHub Actions and `.gitattributes` remain
+deferred.
+
+**Accepted verification.** Slice 3 passed 306 focused historical J1 tests,
+repository-wide Ruff lint/format across 52 eligible files and Git whitespace
+checks, using locked offline uv where applicable. These accepted results were not
+rerun for this README-only step. No full pytest suite was rerun for Milestone 12;
+the last accepted full regression remains the pre-Milestone-12 result of 3,245 tests
+and 7 subtests. Protected archives were untouched; no Milestone 12 archive rehash
+was performed. Documentation review and subsequent closure verification remain
+separate authorization boundaries.
+
 ### Repository inspection and authoritative design
 
 The authoritative working specification is present at
