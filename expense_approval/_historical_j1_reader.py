@@ -1,4 +1,4 @@
-"""Slice-1 corroboration only: no continuity, selection or reuse resolution.
+"""Snapshot corroboration and complete accepted-interval acquisition.
 
 Historical expected status/state are trusted persistence assertions, checked for
 domain and internal agreement. Accepted revision associations and captured J1
@@ -87,6 +87,7 @@ class _J1HistorySnapshot:
     target_anchor: EvidenceAnchor
     target_evidence: _J1Evidence
     attempts: tuple[_J1Attempt, ...]
+    evidence_interval: tuple[_J1Evidence, ...]
 
 
 def _json_object(text: str) -> dict[str, Any]:
@@ -318,7 +319,7 @@ def _read_attempt(
 def _read_history(
     connection: sqlite3.Connection, *, target: EvidenceAnchor
 ) -> _J1HistorySnapshot:
-    """Privately read/corroborate one snapshot without selecting or resolving.
+    """Read/corroborate all required intervals without selecting or resolving.
 
     Use connect_database() inside a caller-owned transaction (a deferred read
     transaction suffices). Preserve settings, transaction ownership and pending
@@ -355,7 +356,24 @@ def _read_history(
         # Identifier order is inventory order only. No candidate precedence,
         # continuity decision, profile comparison or reliability assessment here.
         attempts = tuple(_read_attempt(connection, row, target) for row in rows)
-        return _J1HistorySnapshot(target, target_evidence, attempts)
+        first_version = min(
+            (attempt.source_anchor.evidence_version for attempt in attempts),
+            default=target.evidence_version,
+        )
+        # Read every required accepted version, including intervals of attempts
+        # that will later be excluded. Unsupported fields and known changes must
+        # never conceal a missing version or another recognized contradiction.
+        interval = tuple(
+            _read_evidence(connection, target.claim_id, version)
+            for version in range(first_version, target.evidence_version + 1)
+        )
+        if interval[-1] != target_evidence or any(
+            interval[attempt.source_anchor.evidence_version - first_version]
+            != attempt.evidence
+            for attempt in attempts
+        ):
+            raise ValueError("Accepted interval contradicts corroborated endpoints.")
+        return _J1HistorySnapshot(target, target_evidence, attempts, interval)
     # Translate recognized validation failures only. Unexpected resource/internal
     # failures propagate unchanged; they do not establish history corruption.
     except (

@@ -1,4 +1,4 @@
-"""Private Slice-1 acquisition/corroboration, never end-to-end resolution."""
+"""Private snapshot acquisition/corroboration, never end-to-end resolution."""
 
 import json
 import sqlite3
@@ -500,7 +500,7 @@ def test_historical_lifecycle_coordinates_are_consistency_assertions_not_indepen
         assert not hasattr(result.attempts[0], "historically_applicable")
 
 
-def test_missing_accepted_source_reference_raises_without_reconstructing_history(
+def test_missing_required_interval_or_source_reference_raises(
     connection,
 ):
     request = seed(connection)
@@ -520,9 +520,10 @@ def test_missing_accepted_source_reference_raises_without_reconstructing_history
             request.anchor, revision_id="target-v3", evidence_version=3, state_version=7
         )
         record(connection, request, evaluation_id="valid-source")
-        # Missing intermediate evidence is not analyzed by Slice 1 unless an
-        # inspected attempt actually requires that accepted reference.
-        assert len(_read_history(connection, target=target).attempts) == 1
+        # Slice 2 requires every accepted version through the target, even when
+        # no evaluation directly references the missing intermediate revision.
+        with pytest.raises(MalformedHistoricalJ1History):
+            _read_history(connection, target=target)
         missing_source = replace(
             request,
             anchor=replace(
