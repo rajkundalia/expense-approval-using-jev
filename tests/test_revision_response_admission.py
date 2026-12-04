@@ -25,7 +25,6 @@ from test_revision_context import (
 )
 
 import expense_approval._revision_admission_store as admission_store
-from expense_approval.claim_changes import OperationIdConflict
 from expense_approval.claim_store import get_claim, insert_initial_claim
 from expense_approval.database import (
     connect_database,
@@ -624,14 +623,14 @@ def test_existing_operation_ids_and_new_attempts_cannot_recount_accepted_respons
         )
         after = assert_current_context(connection, accepted)
         before = snapshot(connection)
-        with pytest.raises(OperationIdConflict):
-            attempt(
-                connection,
-                event,
-                context,
-                action=ACTIONS[reason],
-                operation_id=operation,
-            )
+        replay = attempt(
+            connection,
+            event,
+            context,
+            action=ACTIONS[reason],
+            operation_id=operation,
+        )
+        assert replay == replace(accepted, replayed=True)
         assert snapshot(connection) == before
         fresh = attempt(connection, accepted.event_id, after, action=ACTIONS[reason])
         assert fresh.outcome is RevisionOutcome.ACTION_NOT_ALLOWED

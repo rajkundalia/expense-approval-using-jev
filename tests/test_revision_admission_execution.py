@@ -618,7 +618,7 @@ def test_allowance_uses_candidate_employee_category_and_invoice_period(
 @pytest.mark.parametrize(
     "first_outcome", ["admitted", "invalid", "event_only", "restricted"]
 )
-def test_existing_operation_ids_fail_without_writes_and_do_not_execute_replay(
+def test_existing_equivalent_operations_replay_without_writes(
     connection, first_outcome
 ):
     event, context = no_action_seed(connection)
@@ -631,10 +631,14 @@ def test_existing_operation_ids_fail_without_writes_and_do_not_execute_replay(
         raw = payload(invoice_item_amount="40000", requested_reimbursement="35000")
     operation = str(uuid4())
     with write_transaction(connection):
-        attempt(connection, event, context, operation_id=operation, raw_input=raw)
+        original = attempt(
+            connection, event, context, operation_id=operation, raw_input=raw
+        )
         before = snapshot(connection)
-        with pytest.raises(OperationIdConflict):
-            attempt(connection, event, context, operation_id=operation, raw_input=raw)
+        replay = attempt(
+            connection, event, context, operation_id=operation, raw_input=raw
+        )
+        assert replay == replace(original, replayed=True)
         assert snapshot(connection) == before
 
 

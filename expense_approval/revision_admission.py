@@ -1,4 +1,4 @@
-"""Revision-admission values and fresh admission; no replay execution."""
+"""Revision-admission values and durable admission/replay interface."""
 
 import sqlite3
 from dataclasses import dataclass
@@ -146,8 +146,8 @@ _REASONS = {
 class RevisionAdmissionResult:
     """Historical result value, provisional until commit; never execution authority.
 
-    Receipt/history correspondence is a later-slice responsibility. These checks
-    enforce local result relationships, including the approved U/C accounting.
+    These checks enforce local result relationships, including the approved U/C
+    accounting. Replay additionally verifies immutable receipt/history bindings.
     """
 
     operation_id: str
@@ -312,14 +312,15 @@ def admit_claim_revision(
     raw_input: dict[str, object],
     occurred_at: datetime,
 ) -> RevisionAdmissionResult:
-    """Admit a fresh correction or counted response in caller-owned BEGIN IMMEDIATE.
+    """Admit or replay a correction/response in caller-owned BEGIN IMMEDIATE.
 
     Use connect_database(), standard text decoding and write_transaction(). Keep
     input stable through capture/preparation. Returned writes are provisional
     until commit and never authorize semantic execution. Counted responses require
-    an applicable open obligation and an available opportunity. Every existing
-    operation event raises OperationIdConflict:
-    durable replay execution remains deferred, even for identical requests.
+    an applicable open obligation and an available opportunity. Equivalent retries
+    return the immutable original result with replayed=True, without current-state
+    checks, financial reassessment or writes. Replayed history grants no present
+    execution authority.
     """
     # Context imports these value contracts. Import execution only on invocation
     # so existing imports of either public module remain independent.

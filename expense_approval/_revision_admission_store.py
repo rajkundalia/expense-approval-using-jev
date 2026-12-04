@@ -1,4 +1,4 @@
-"""Fresh revision/response admission persistence; no issuer or replay execution."""
+"""Revision/response admission persistence; no context issuer."""
 
 import json
 import sqlite3
@@ -13,7 +13,6 @@ from pydantic import ValidationError
 
 from expense_approval.allowance_policy import AllowanceOutcome
 from expense_approval.candidate_allowance import assess_candidate_allowance
-from expense_approval.claim_changes import OperationIdConflict
 from expense_approval.claim_input import ClaimInput
 from expense_approval.claim_store import get_claim
 from expense_approval.evidence import encode_raw_evidence
@@ -437,17 +436,22 @@ def _admit_fresh_revision(
         raise ValueError("Operation instant must be an aware datetime.")
     timestamp = occurred_at.astimezone(timezone.utc).isoformat(timespec="microseconds")
     raw = encode_raw_evidence(raw_input)
-    if (
-        _one(
-            connection,
-            "SELECT event_id FROM claim_events WHERE event_id=?",
-            (operation_id,),
-        )
-        is not None
-    ):
-        raise OperationIdConflict(
-            "Operation ID already identifies an event; replay execution is deferred."
-        )
+    request = {
+        "claim_id": claim_id,
+        "action": action.value,
+        "expected_status": expected_status,
+        "expected_evidence_version": expected_evidence_version,
+        "expected_state_version": expected_state_version,
+        "context_event_id": context_event_id,
+        "raw_evidence_json": raw,
+    }
+    event = _one(
+        connection, "SELECT * FROM claim_events WHERE event_id=?", (operation_id,)
+    )
+    if event is not None:
+        from expense_approval._revision_admission_replay import replay_revision
+
+        return replay_revision(connection, event, request)
     claim = get_claim(connection, claim_id)
     if claim is None:
         raise LookupError("Claim does not exist.")
@@ -459,15 +463,6 @@ def _admit_fresh_revision(
         expected_status,
         expected_state_version,
     )
-    request = {
-        "claim_id": claim_id,
-        "action": action.value,
-        "expected_status": expected_status,
-        "expected_evidence_version": expected_evidence_version,
-        "expected_state_version": expected_state_version,
-        "context_event_id": context_event_id,
-        "raw_evidence_json": raw,
-    }
     connection.execute("SAVEPOINT revision_admission_operation")
     try:
         result = _admit_captured(
