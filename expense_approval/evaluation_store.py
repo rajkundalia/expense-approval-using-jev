@@ -421,6 +421,23 @@ def complete_evaluation(
         raise LookupError("Evaluation does not exist.")
     if existing["claim_id"] != claim_id:
         raise EvaluationConflict("Evaluation ID belongs to another claim.")
+    # Slice 1 installs this boundary before any execution-admission producer.
+    # Unknown/malformed documents still identify an admitted row; never route
+    # them through legacy completion, even for an otherwise exact replay.
+    from expense_approval.database import validate_schema
+    from expense_approval.semantic_execution import ExecutionCompletionRequired
+
+    if validate_schema(connection, execution_only=True) == 2:
+        with closing(connection.cursor()) as guard:
+            guard.row_factory = None
+            admitted = guard.execute(
+                "SELECT 1 FROM semantic_execution_admissions WHERE evaluation_id=?",
+                (evaluation_id,),
+            ).fetchone()
+        if admitted is not None:
+            raise ExecutionCompletionRequired(
+                "Execution-admitted evaluations require guarded completion."
+            )
     started = _validate_stored_evaluation(existing)
     if existing["completed_at"] is not None:
         stored_failure = (

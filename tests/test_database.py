@@ -134,6 +134,8 @@ def test_initialization_is_explicit_and_creates_expected_schema(
             "claim_revisions": 1,
             "evaluations": 1,
             "claim_events": 1,
+            "semantic_execution_admissions": 1,
+            "semantic_execution_captures": 1,
         }
         indexes = {
             row[0]
@@ -193,7 +195,9 @@ def test_incompatible_databases_are_not_rebuilt(tmp_path: Path, version: int) ->
         connection.execute("INSERT INTO retained VALUES ('keep me')")
         if version == 2:
             connection.execute("PRAGMA user_version = 2")
-    with pytest.raises(ValueError, match="unversioned|Unsupported.*version"):
+    with pytest.raises(
+        ValueError, match="unversioned|Unsupported.*version|Nonconforming"
+    ):
         initialize_database(path)
     with connect_database(path) as connection:
         assert connection.execute("SELECT * FROM retained").fetchall() == [("keep me",)]
