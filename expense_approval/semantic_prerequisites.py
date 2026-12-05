@@ -1,17 +1,23 @@
-"""Prerequisite values only; the integrated public assessor is not exposed yet.
+"""Read-only semantic prerequisites and immutable snapshot-bound findings.
 
 Construction validates local relationships, never database origin, admission or
 durable execution permission. Favorable findings describe one caller snapshot.
 """
 
+import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
 from fractions import Fraction
+from typing import Literal
 
 from expense_approval.allowance_policy import AllowanceAssessment, AllowanceOutcome
 from expense_approval.clock import business_date
-from expense_approval.historical_j1 import J1HistoryOutcome, J1HistoryResolution
+from expense_approval.historical_j1 import (
+    J1HistoryOutcome,
+    J1HistoryResolution,
+    resolve_historical_j1,
+)
 from expense_approval.initial_admission import _validate_allowance_value
 from expense_approval.revision_admission import RevisionAction, RevisionCounters
 from expense_approval.revision_context import ContextMode, RevisionContext
@@ -20,8 +26,10 @@ from expense_approval.semantic_requests import (
     EvidenceAnchor,
     _validate_identifier,
     _validate_question_kind,
+    build_semantic_request,
 )
 from expense_approval.semantic_responses import ResponseInterpretationError
+from expense_approval.settings import Settings
 
 
 class PrerequisiteAnchorConflict(ValueError):
@@ -457,3 +465,79 @@ class SemanticPrerequisiteAssessment:
             raise ValueError(
                 "No-obligation blocker requires fresh mode and no-action context."
             )
+
+
+def assess_semantic_prerequisites(
+    connection: sqlite3.Connection,
+    *,
+    target: EvidenceAnchor,
+    question_kind: Literal["J1", "J2"],
+    settings: Settings,
+    retry_evaluation_id: str | None = None,
+) -> SemanticPrerequisiteAssessment:
+    """Assess current prerequisites in one explicit caller-owned transaction.
+
+    Requires standard text decoding; deferred read transactions suffice. Reuses
+    admission/context corroboration and renewed deterministic eligibility before
+    constructing current request material and, for J2 only, resolving J1 history.
+    No writes, transaction control or connection-setting changes occur. Pending
+    caller work may be observed. A favorable result is an observation in this
+    snapshot, never execution authorization or a guarantee of future allowance.
+    """
+    # The private implementation depends on the contracts above.
+    from expense_approval._semantic_prerequisite_eligibility import _assess_eligibility
+
+    facts = _assess_eligibility(
+        connection,
+        target=target,
+        question_kind=question_kind,
+        settings=settings,
+        retry_evaluation_id=retry_evaluation_id,
+    )
+    reason = facts.reason
+    request = history = None
+    if reason is None:
+        request = build_semantic_request(
+            connection, claim_id=target.claim_id, question_kind=question_kind
+        )
+        if question_kind == "J2":
+            history = resolve_historical_j1(
+                connection, target=target, settings=settings
+            )
+            if history.outcome is J1HistoryOutcome.UNSUPPORTED_EVIDENCE:
+                reason = PrerequisiteReason.J1_PREREQUISITE_UNSUPPORTED
+            elif not history.satisfies_j2_prerequisite:
+                reason = PrerequisiteReason.J1_PREREQUISITE_NOT_SATISFIED
+        if reason is None:
+            reason = (
+                PrerequisiteReason.RETRY_PREREQUISITES_MET
+                if facts.mode is PrerequisiteMode.TECHNICAL_RETRY
+                else PrerequisiteReason.FRESH_PREREQUISITES_MET
+            )
+    outcome = (
+        PrerequisiteOutcome.ELIGIBLE
+        if reason in _ELIGIBLE
+        else PrerequisiteOutcome.UNSUPPORTED_EVIDENCE
+        if reason in _UNSUPPORTED
+        else PrerequisiteOutcome.INELIGIBLE
+    )
+    snapshot = facts.snapshot
+    return SemanticPrerequisiteAssessment(
+        target_anchor=target,
+        question_kind=facts.question_kind,
+        mode=facts.mode,
+        min_confidence=facts.min_confidence,
+        min_probability_margin=facts.min_probability_margin,
+        outcome=outcome,
+        reason_code=reason,
+        retry_evaluation_id=facts.examined_retry_evaluation_id,
+        examined_admission_event_ids=snapshot.examined_admission_event_ids,
+        examined_context_event_ids=snapshot.examined_context_event_ids,
+        admission=snapshot.admission,
+        context=snapshot.context,
+        retry=facts.retry,
+        blocking_claim_id=facts.blocking_claim_id,
+        allowance=facts.allowance,
+        historical_j1=history,
+        request=request if outcome is PrerequisiteOutcome.ELIGIBLE else None,
+    )

@@ -182,13 +182,12 @@ def test_every_controlled_reason_has_required_retention_and_exact_outcome(reason
         )
 
 
-def test_values_are_frozen_slotted_and_public_assessor_remains_deferred():
+def test_values_are_frozen_and_slotted():
     result = assessment()
     for value, field in [(result, "reason_code"), (ADMISSION, "event_id")]:
         with pytest.raises(FrozenInstanceError):
             setattr(value, field, None)
         assert not hasattr(value, "__dict__")
-    assert not hasattr(public, "assess_semantic_prerequisites")
 
 
 @pytest.mark.parametrize(

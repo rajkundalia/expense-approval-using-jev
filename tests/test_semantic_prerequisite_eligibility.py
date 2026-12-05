@@ -18,7 +18,6 @@ from test_semantic_prerequisite_reader import (
 )
 
 import expense_approval._semantic_prerequisite_eligibility as eligibility
-from expense_approval import semantic_prerequisites
 from expense_approval.claim_store import insert_initial_claim
 from expense_approval.database import (
     connect_database,
@@ -72,7 +71,6 @@ def test_initial_checks_pass_privately_without_current_request_or_j1_integration
         assert facts.candidate.invoice_item_name == "Running shoes"
         assert facts.allowance.requested == Decimal("1000")
         assert not hasattr(facts, "request") and not hasattr(facts, "historical_j1")
-        assert not hasattr(semantic_prerequisites, "assess_semantic_prerequisites")
         with pytest.raises(FrozenInstanceError):
             facts.reason = Reason.ALLOWANCE_EXCEEDED
 
