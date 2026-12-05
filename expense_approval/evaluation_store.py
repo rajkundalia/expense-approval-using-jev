@@ -491,6 +491,31 @@ def complete_evaluation(
         disposition = (
             "DIAGNOSTIC" if existing["question_kind"] in ("J3", "J4") else None
         )
+    return _persist_completion(
+        connection,
+        existing,
+        timestamp=timestamp,
+        response_json=response_json,
+        error_json=error_json,
+        disposition=disposition,
+    )
+
+
+def _persist_completion(
+    connection: sqlite3.Connection,
+    existing: sqlite3.Row,
+    *,
+    timestamp: str,
+    response_json: str | None,
+    error_json: str | None,
+    disposition: str | None,
+) -> sqlite3.Row:
+    """Persist a validated unfinished completion; callers own all authority checks.
+
+    Shared by legacy completion and guarded semantic capture. This private write
+    step grants no admission/capture authority and controls no outer transaction.
+    """
+    evaluation_id, claim_id = existing["evaluation_id"], existing["claim_id"]
     expected = dict(existing)
     expected.update(
         completed_at=timestamp,

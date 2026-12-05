@@ -17,6 +17,7 @@ from expense_approval.clock import business_date
 from expense_approval.evaluation_store import (
     _normalize_timestamp,
     _validate_failure_code,
+    _validate_json_object,
 )
 from expense_approval.semantic_prerequisites import (
     PrerequisiteOutcome,
@@ -50,6 +51,10 @@ class ExecutionProvenanceStatus(StrEnum):
 
 class ExecutionAdmissionConflict(ValueError):
     """An evaluation ID already belongs to a different or legacy operation."""
+
+
+class ExecutionCaptureConflict(ValueError):
+    """Completion conflicts with its owner, history or exact recorded inputs."""
 
 
 class ExecutionAdmissionOutcome(StrEnum):
@@ -246,9 +251,75 @@ class ExecutionCapture:
             ):
                 raise ValueError("Failure captures have no semantic interpretation.")
         else:
-            _object(self.response_json)
+            # Response text is opaque transport material, not typed provenance.
+            # Retain numeric tokens without Python integer-conversion limits;
+            # semantic numeric limits belong to the controlled interpreter.
+            if type(self.response_json) is not str:
+                raise TypeError("Capture response requires built-in text.")
+            _validate_json_object(self.response_json, "Response")
             _validate_identifier(self.interpretation_revision)
             _object(self.interpretation_json)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ExecutionCaptureResult:
+    """Original admission and capture; provisional until caller commit.
+
+    Historical replay grants no dispatch or outcome-application authority.
+    """
+
+    admission: ExecutionAdmission
+    capture: ExecutionCapture
+    replayed: bool = False
+
+    def __post_init__(self):
+        if (
+            type(self.admission) is not ExecutionAdmission
+            or type(self.capture) is not ExecutionCapture
+        ):
+            raise TypeError("Capture result requires exact execution records.")
+        if type(self.replayed) is not bool:
+            raise TypeError("Replay marker requires a boolean.")
+        target = self.admission.assessment.target_anchor
+        if (
+            self.capture.evaluation_id != self.admission.evaluation_id
+            or self.capture.claim_id != target.claim_id
+            or self.capture.completed_at < self.admission.admitted_at
+            or self.capture.observed_anchor.evidence_version < target.evidence_version
+            or self.capture.observed_anchor.state_version < target.state_version
+            or self.capture.disposition
+            != (None if self.capture.observed_anchor == target else "STALE")
+        ):
+            raise ValueError("Capture result contradicts its admission.")
+
+
+def capture_semantic_completion(
+    connection: sqlite3.Connection,
+    *,
+    evaluation_id: str,
+    claim_id: str,
+    completed_at: datetime,
+    response_json: str | None,
+    failure_code: str | None,
+) -> ExecutionCaptureResult:
+    """Atomically capture completion in a short caller-owned BEGIN IMMEDIATE.
+
+    Requires supported v2, standard text decoding and enforced foreign keys.
+    The trusted runtime supplies completion for the admitted request; this API
+    cannot authenticate a provider or prove dispatch. Exact replay returns saved
+    interpretation/disposition before current-state inspection. No claim state,
+    counters or allowance change. All writes remain provisional until commit.
+    """
+    from expense_approval._semantic_execution_completion import _capture_completion
+
+    return _capture_completion(
+        connection,
+        evaluation_id=evaluation_id,
+        claim_id=claim_id,
+        completed_at=completed_at,
+        response_json=response_json,
+        failure_code=failure_code,
+    )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
