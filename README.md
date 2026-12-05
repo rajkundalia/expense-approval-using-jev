@@ -1960,6 +1960,215 @@ accepted full regression remains the pre-Milestone-12 result of 3,245 tests plus
 7 historical subtests. This documentation step changes only README content and
 runs Git whitespace checks; it does not perform formal milestone closure.
 
+### Milestone 14 — Admission-Bound J1/J2 Execution Persistence and Provenance
+
+Implementation Slices 1–3 are independently approved and committed through
+`8fe35beba8b3a12394019c6f7fdc86e55e86c1ed`, including the Slice 3 response-numeric
+validation correction. This section documents implemented behavior under the
+approved Phase A design, F1–F4 normative addendum and final F1-A/F4-A clarifications.
+Slice 4 documentation and integration compatibility await independent review;
+formal milestone closure remains separately authorized. Earlier checkpoints retain
+their historical meaning: evaluation creation/completion is now integrated only
+within the execution-persistence boundary described here.
+
+**Schema upgrade and legacy compatibility.** New empty databases initialize at
+schema v2. `initialize_database(path)` validates recognized existing v1 or complete
+v2 databases and leaves them intact; it does not implicitly migrate v1. Explicit
+`expense_approval.database.upgrade_database(path)` requires an existing database,
+owns its connection and short `BEGIN IMMEDIATE`, recognizes frozen repository v1
+DDL, checks foreign keys, installs the additive v2 objects and commits atomically.
+A repeated upgrade of a recognized complete v2 database is a validated no-op.
+Unknown versions, unversioned/nonconforming databases and partial schemas are
+rejected without rebuilding or repair. Upgrade failure rolls back the additions
+and version change. Existing rows and payload text are preserved.
+
+Schema v2 retains `evaluations` and adds immutable `STRICT` tables
+`semantic_execution_admissions` and `semantic_execution_captures`, with owner,
+accepted-revision and witness associations. Update, delete and replacement guards
+protect provenance; admitted evaluation creation metadata is frozen even while
+unfinished. Upgrade never backfills execution provenance into existing attempts.
+Legacy evaluation creation/completion remains supported on recognized v1/v2;
+legacy storage alone does not establish execution authority. New admission and
+guarded capture require supported v2 with foreign keys enabled.
+
+**Public interfaces.** The following functions and immutable result contracts are
+in `expense_approval.semantic_execution`:
+
+```python
+admit_semantic_execution(
+    connection, *, evaluation_id, evaluation_run_id, target, question_kind,
+    settings, admitted_at, retry_evaluation_id=None,
+) -> ExecutionAdmissionResult
+
+capture_semantic_completion(
+    connection, *, evaluation_id, claim_id, completed_at,
+    response_json, failure_code,
+) -> ExecutionCaptureResult
+
+read_execution_provenance(
+    connection, *, evaluation_id,
+) -> ExecutionProvenanceLookup
+```
+
+Admission accepts an exact `EvidenceAnchor`, J1/J2 kind, effective `Settings`,
+trusted aware timestamp and optional named retry selector. It accepts no supplied
+favorable assessment, request, counters or J1 findings. Completion accepts exactly
+one strict JSON-object response or approved sanitized failure code, and no
+replacement settings. Provenance reading requires an explicit caller-owned
+consistent transaction; a deferred read transaction suffices. All three require
+standard `str` text decoding and preserve connection settings.
+
+**Transaction ownership and provisional results.** Use `connect_database(path)`
+and caller-owned `write_transaction(connection)` / `BEGIN IMMEDIATE` for each
+short admission or completion transaction. The active-transaction check cannot
+prove how the caller began it; the write convention remains mandatory. End the
+admission transaction before any future provider work. Completion has its own
+short transaction. No provider-spanning transaction or allowance reservation is
+introduced. Local savepoints isolate evaluation/provenance failures and preserve
+earlier caller work where SQLite permits. Outer rollback or commit failure
+invalidates provisional results; original failures propagate without cleanup
+against an already-aborted transaction.
+
+**Admission, thresholds and witnesses.** Each genuinely new attempt independently
+runs Milestone 13 prerequisite assessment in the same write transaction, retaining
+its findings, exception precedence and provenance distinctions. It renews local
+eligibility even when the anchor is unchanged. Only an eligible assessment can
+reach execution admission. The exact assessed request, complete eligible findings,
+deterministic projections and effective confidence/margin thresholds are bound
+atomically to the evaluation and immutable admission document. Persisted thresholds
+use exact rational components; money uses exact text. Credentials and the full
+`Settings` object are never persisted. `admitted_at` is normalized to UTC
+microseconds and maps to `evaluations.started_at`; it records admission, not remote
+dispatch.
+
+J2 additionally requires the exact Milestone 12/13 selected J1 to have supported
+execution admission and successfully interpreted, non-stale guarded capture.
+Legacy J1 results remain descriptively resolvable but cannot satisfy this gate.
+There is no search for a more favorable result. Historical capture is corroborated
+under its original revision and thresholds; Milestone 13's J1 reassessment uses
+the new command's effective thresholds. Original and current thresholds need not
+match, and reassessment never overwrites the historical capture.
+
+Named retries inspect the exact supplied failed witness and renew all new-attempt
+prerequisites, including required failure-transition linkage. A supported legacy
+technical-failure witness may support a new retry assessment without acquiring
+retrospective execution provenance. Admission cannot precede required selected-J1
+or named-retry completion; equality is permitted. No retry selection, pending
+attempt suppression, supersession or orchestration is added.
+
+| Admission result | Retained meaning |
+| --- | --- |
+| `ADMITTED` | Immutable admission and original assessment; `replayed` identifies historical replay |
+| `BLOCKED` / `PREREQUISITES_NOT_MET` | Original controlled Milestone 13 assessment; no evaluation or provenance writes |
+| `BLOCKED` / `J1_EXECUTION_PROVENANCE_UNPROVEN` | Eligible Milestone 13 findings retained; selected J1 lacks required supported successful capture |
+| `BLOCKED` / `J1_EXECUTION_PROVENANCE_UNSUPPORTED` | Eligible Milestone 13 findings retained; required selected-J1 provenance is unsupported |
+
+Admission-layer blockers do not rewrite eligible Milestone 13 findings. Blocked
+calls create no durable denial or reserved evaluation ID; a later call can produce
+a different assessment. `evaluation_id` is the operation identity; run ID is
+correlation metadata. A new ID equal to its named retry witness is invalid.
+
+**Guarded completion and interpretation.** Completion corroborates the admission,
+immutable evaluation associations and exact admitted request before writing. It
+atomically completes the unfinished evaluation and inserts capture provenance in
+one savepoint. `ExecutionCaptureResult` retains the original admission, immutable
+capture and `replayed` marker. A capture records the current accepted anchor
+observed in that completion transaction. Matching admitted coordinates produce
+`NULL` disposition; changed evidence, status or state produces `STALE`. Both retain
+the exact response or failure. Captures never assign `APPLIED` or `DIAGNOSTIC`.
+Completion does not renew allowance/current prerequisites or reselect J1. Claim,
+revision, event, context, question, counter and financial state are preserved.
+
+Response interpretation uses the admitted request and persisted exact thresholds.
+The supported revision is `j1-j2-choice-v1`. Captures record either `INTERPRETED`
+with the full exact distribution, confidence, margin, thresholds and reliability
+findings, including unreliable results, or `INTERPRETATION_ERROR` with the exact
+controlled kind/reason. Opaque response validation preserves numeric tokens and
+exact text without Python integer-conversion digit limits; oversized semantic
+numbers retain the interpreter's controlled representation classification.
+Typed provenance-document validation remains separate and strict. Historical
+validation recomputes revision-specific findings under the original thresholds.
+Unsupported response content can be a supported historical error classification;
+an unknown interpretation revision is unsupported provenance.
+
+The failure channel allows only `TIMEOUT`, `CONNECTION_ERROR`, `PROVIDER_ERROR`,
+`INVALID_RESPONSE` or `REMOTE_OUTCOME_UNKNOWN`; it carries no semantic interpretation.
+A future trusted adapter must sanitize invalid transport material into an approved
+failure code. Invalid completion arguments produce no writes. A completion instant
+earlier than admission is invalid even for stale claims; equality is allowed.
+Persisted completion/witness chronology contradictions are malformed and precede
+unsupported metadata. Timestamps do not prove remote chronology or compare with
+today's wall clock.
+
+**Replay, conflicts and historical reading.** Admission replay compares original
+target, kind, run ID, normalized admission instant, effective thresholds and named
+retry selector; credentials are excluded. Completion replay compares evaluation/
+claim identity, normalized completion instant and exact response text or failure
+code. Supported exact replay returns corroborated historical records before
+current-state checks, without a new assessment or capture. Equivalent timezone
+instants compare equal; differently formatted response text remains different.
+Conflicting reuse raises `ExecutionAdmissionConflict` or `ExecutionCaptureConflict`.
+Existing evaluations without admission provenance cannot be promoted, even when
+unfinished or apparently identical. Missing requested evaluations raise
+`LookupError`; prerequisite anchor/integrity exceptions retain their own contracts.
+
+`read_execution_provenance()` corroborates immutable rows, versioned documents,
+requests, assessments, receipts/context/consumption, witnesses and recorded capture
+observations. It never reruns current eligibility or current J1 selection to
+manufacture past authority. Interpretation is validated under the saved revision
+and thresholds; disposition is validated against the saved observation, not the
+claim's current state.
+
+| Reader status | Meaning |
+| --- | --- |
+| `ABSENT` | Existing legacy evaluation without execution provenance |
+| `ADMITTED_ONLY` | Supported admission and unfinished evaluation |
+| `COMPLETED_UNATTESTED` | Defensive classification for completion without capture; damage, unsupported mutation or producer defect, not a supported lifecycle path |
+| `CAPTURED` | Supported corroborated admission and guarded capture |
+| `UNSUPPORTED` | Required format/version or interpretation revision is unsupported |
+
+Recognized contradictions and missing required linked records raise
+`MalformedExecutionProvenance` before unsupported classification where independently
+detectable. Write/replay operations reject required unsupported provenance with
+`UnsupportedExecutionProvenance`. Unexpected SQLite, resource, definition and
+internal errors retain their identity. Provenance documents have explicit v1
+allowlists, exact types and duplicate-free JSON; local value construction or
+self-consistent JSON does not authenticate database origin.
+
+Public `complete_evaluation()` raises `ExecutionCompletionRequired` for an
+execution-admitted evaluation before legacy completion replay/mutation, including
+with opaque admission metadata. Guarded capture shares only private persistence
+logic with legacy completion; no public bypass is exposed. Neither completion API
+can retrospectively certify completed-unattested history. Missing required v2
+schema objects fail closed rather than implying legacy status.
+
+**Trust boundaries and preserved deferrals.** A committed admission records a
+trusted service's independent prerequisite assessment and exact request binding;
+a committed capture records its guarded completion input and interpretation.
+Neither proves actual dispatch, provider authenticity, exact wire bytes or
+exactly-once remote execution. Replay grants no new dispatch permission. A future
+trusted runtime must establish fresh dispatch prerequisites and connect observed
+completion to the admitted request. Current outcome applicability and final
+financial enforcement remain separate responsibilities.
+
+Provider integration, dispatch authorization/orchestration, outcome application,
+question/context issuance, retry orchestration/recovery, inability-report execution,
+final processing/consumption, J3/J4 runtime integration and API/UI remain deferred.
+Employee inputs are unverified;
+Python retains deterministic/exact-money enforcement, and `PROCESSABLE` means
+eligible for processing, never paid.
+
+**Focused integration compatibility.** Accepted schema, provenance, admission,
+capture, replay, concurrency, rollback, stale-completion and legacy-completion
+coverage is reused. Slice 4 adds one concrete integration test: a pre-existing
+admitted v1 claim and legacy J1 survive explicit upgrade without promotion, then
+production J1/J2 admission/capture commit across reopened connections and replay
+with exact selected-J1 provenance while preserving claim history. That new test
+passed using Python 3.12.14 and locked offline uv. Repository-wide Ruff lint/format
+and Git whitespace checks apply to the test/documentation addition. Overlapping
+accepted test counts are not combined. No full pytest suite or archive hashing
+is part of this slice; this is not formal milestone closure.
+
 ### Repository inspection and authoritative design
 
 The authoritative working specification is present at
