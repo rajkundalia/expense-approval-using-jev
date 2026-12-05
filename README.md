@@ -1758,6 +1758,208 @@ and 7 subtests. Protected archives were untouched; no Milestone 12 archive rehas
 was performed. Documentation review and subsequent closure verification remain
 separate authorization boundaries.
 
+### Milestone 13 — Admission-Bound J1/J2 Execution Prerequisite Assessment
+
+Implementation Slices 1–3 are independently approved and committed through
+`074e0d5dde0ff765b67e2dd42e39ed56cb63eae9`. This section documents that implemented
+behavior under the approved Phase A design, normative F1–F5 addendum and final
+J2 mapping clarification. This README-only Slice 4 awaits independent documentation
+review; formal milestone closure remains separately authorized. Earlier milestone
+checkpoints and deferral statements retain their historical meaning.
+
+**Public interface and caller snapshot.**
+`expense_approval.semantic_prerequisites.assess_semantic_prerequisites` returns an
+immutable `SemanticPrerequisiteAssessment`:
+
+```python
+assess_semantic_prerequisites(
+    connection,
+    *,
+    target: EvidenceAnchor,
+    question_kind: Literal["J1", "J2"],
+    settings: Settings,
+    retry_evaluation_id: str | None = None,
+) -> SemanticPrerequisiteAssessment
+```
+
+Use a SQLite connection with standard `str` text decoding and an explicit,
+caller-owned consistent transaction. A deferred read transaction suffices; the
+assessor performs no writes, transaction control or connection-setting changes.
+It can observe pending caller work without establishing committed durability.
+The target asserts the exact current claim, accepted revision, evidence version,
+status and state version. Missing claims raise `LookupError`; stale coordinates
+raise `PrerequisiteAnchorConflict`. Invalid caller arguments, transaction/text
+requirements or thresholds raise `TypeError`/`ValueError` as applicable.
+An absent retry ID means fresh assessment; a named ID selects technical-retry
+assessment, not an attempt to execute. Inputs are selectors/assertions, never
+caller-supplied admission, context or eligibility facts.
+
+**Current evidence, admission and context (F1–F3).** The reader independently
+discovers the operation that accepted the current evidence through revision-ID
+or same-claim evidence-version associations. Exactly one corroborated
+`INITIAL_CLAIM_ADMITTED` or `CLAIM_REVISION_ADMITTED` creator is required.
+Restrictions/rejections are not creators; accepted storage alone leaves
+`ADMISSION_UNPROVEN`. Unknown required receipt formats remain unsupported;
+multiple creators, contradictory recognized associations and missing records
+required by recognized history are malformed. Admission references retain their
+original after-anchor, action, event, submission metadata and counters even after
+corroborated state-only transitions; they are not rebound to the current state.
+
+Current normalized identity/line projections and accepted date/category/money
+projections supply their permitted authority. Available supported captured
+counterparts must agree. Exact item name and justification require supported
+captured text; opaque Python objects are not reconstructed. Incomplete capture
+of a projection-backed field alone does not invalidate that projection's authority.
+Original submission metadata is corroborated against the retained history.
+
+Authoritative context, predecessor, obligation and accepted-response consumption
+associations are corroborated. Open employee-action obligations block both kinds;
+ordinary edits do not silently satisfy them. Already accepted final permitted
+responses can be evaluated with their counters at the limit, without recounting.
+`AWAITING_EVALUATION` does not independently satisfy J2's J1 prerequisite or select
+the next workflow call. `NO_EMPLOYEE_ACTION` blocks fresh evaluation and permits
+only a corroborated technical-retry case. A corroborated initial admission before
+its first context is a legitimate special case. Terminal current states/contexts
+block evaluation.
+
+**Renewed deterministic eligibility.** Fresh and technical-retry assessments both
+reconstruct and validate the current candidate, including required fields, exact
+positive INR amounts, request no greater than item amount and the invoice window
+against the original India submission business date. Current blocking identity
+ownership excludes this claim; current allowance is renewed using the selected
+policy, invoice period and `PROCESSABLE` consumption. Unchanged claim coordinates
+do not imply unchanged allowance. Invalid supported accepted fields or
+receipt/projection contradictions are integrity failures; current identity and
+allowance conflicts are controlled ineligibility. No restriction, reservation,
+counter increment or financial consumption is written.
+
+**Named technical retries (F4).** The caller-named evaluation must concern the same
+claim, requested kind and current accepted evidence; its supported request must
+corroborate the recorded source coordinates, current available inputs and fixed
+profile. The source must be nonterminal and independently non-later, with neither
+`STALE` nor `DIAGNOSTIC` disposition. Completion must establish a recorded technical
+failure or a controlled error from the existing response interpreter. Valid
+semantic results, including unreliable ones, and pending attempts are not technical
+failures. Controlled response-content errors remain distinct from unsupported
+witness request/provenance. Source-state assertions do not prove that the original
+inference was authorized.
+
+When the source differs from the current anchor, or current context is
+`NO_EMPLOYEE_ACTION`, required linkage must affirmatively corroborate the
+authoritative failure transition and its association to the named witness.
+An evaluation ID association alone, including one on `CORRECTION_AVAILABLE`,
+does not establish a technical-failure transition. Failure assertions belong to
+their supported transition context; the current claim's reason does not reclassify
+earlier semantic-success associations. Unsupported context cannot prove linkage,
+but independently detectable association/request/completion contradictions still
+raise. Missing linkage or a valid association to another failed witness leaves
+`RETRY_CONTEXT_UNPROVEN`; missing/contradictory records required by recognized
+linkage are malformed. A caller-named absent witness instead yields
+`RETRY_WITNESS_NOT_FOUND`.
+
+No newer-attempt scan, automatic supersession, pending-attempt suppression or retry
+selection is performed. A later same-evidence success does not erase the named
+failure, while a current blocking state/context still prevents eligibility.
+No outcome producer or retry orchestrator is introduced.
+
+**Current request and J2 prerequisite.** After local prerequisites pass, the existing
+`build_semantic_request` constructs the current fixed J1/J2 material. For J2 only,
+`resolve_historical_j1` then runs with the same connection, exact target and effective
+`Settings` in the caller snapshot. Milestone 12's complete resolution is retained,
+including selected source, original source anchor, accepted-evidence interval and
+exact thresholds. Its selection, counted-response barrier, integrity and no-fallback
+semantics are preserved without reinterpretation. J1 never invokes this resolver.
+
+| Historical J1 outcome/finding | Public assessment mapping |
+| --- | --- |
+| `UNSUPPORTED_EVIDENCE` | `UNSUPPORTED_EVIDENCE / J1_PREREQUISITE_UNSUPPORTED` |
+| `NO_APPLICABLE_RESULT` | `INELIGIBLE / J1_PREREQUISITE_NOT_SATISFIED` |
+| `RESOLVED`, `satisfies_j2_prerequisite=False` | `INELIGIBLE / J1_PREREQUISITE_NOT_SATISFIED` |
+| `RESOLVED`, `satisfies_j2_prerequisite=True` | J1 prerequisite passes |
+
+The current request is returned if and only if the final outcome is `ELIGIBLE`;
+its anchor exactly matches the target. A J2 history blocker retains the complete
+resolution and allowance assessment but discards the current request constructed
+before that history stage. No request is built after an earlier controlled return.
+
+**Controlled results, precedence and retention (F5).** Outcomes are `ELIGIBLE`,
+`INELIGIBLE` and `UNSUPPORTED_EVIDENCE`. Eligible reasons are
+`FRESH_PREREQUISITES_MET` and `RETRY_PREREQUISITES_MET`. Every result retains the
+target, kind, derived mode and exact effective confidence/margin thresholds.
+The implemented order is:
+
+1. Validate caller arguments, transaction/text requirements and thresholds.
+2. Acquire the exact current target.
+3. Perform mandatory integrity preflight across required evidence, admission,
+   context and named-retry associations, including supported structural/date
+   checks. Unsupported dependencies cannot hide independently detectable
+   contradictions in this scope.
+4. Apply conclusive current-state/open-obligation/no-fresh-obligation blockers,
+   then conclusive supported named-retry blockers.
+5. Return the first unsupported prerequisite in admission, current evidence,
+   context, then retry witness/context order.
+6. Renew identity ownership, then allowance eligibility.
+7. Construct the current fixed request and, for J2 only, resolve historical J1.
+8. Otherwise return eligible.
+
+Later-stage material is not inspected after an earlier controlled return. A terminal
+or open-action result does not assess allowance or J1 history; an allowance failure
+does not assess historical J1 integrity. Reached dependency integrity rules retain
+their own precedence.
+
+Corroborated admission/context/retry references remain separate from examined
+identifiers and internal row assertions. An unsupported envelope does not produce
+a proven reference. Admission/context event inventories and the named retry ID
+are retained independently where examined, including when their reference is absent.
+
+| Reached result | Required and conditional retained findings |
+| --- | --- |
+| Eligible fresh/retry | Admission, exact allowance and current request; context where required; retry witness for retry mode; satisfying complete J1 resolution for J2 |
+| Current-state, obligation or retry blocker | Supported blocker and independently corroborated preflight references; named retry ID in retry mode; no request, allowance or J1 history |
+| Admission/evidence/context/retry unsupported | Examined IDs and independently corroborated preflight facts; unproven references absent; no request, allowance or J1 history |
+| `IDENTITY_BLOCKED` | Admission, applicable context/retry and blocking claim ID; no request, allowance or J1 history |
+| `ALLOWANCE_EXCEEDED` | Admission, applicable context/retry and exact renewed allowance; no request or J1 history |
+| J2 historical-prerequisite blocker | Admission, applicable context/retry, exact allowance and complete J1 resolution; no current request |
+
+Fresh mode has no retry reference; J1 has no historical J1 resolution. Unsupported
+request envelopes retain no corroborated retry reference even when independently
+established pending/stale/diagnostic blockers determine the result.
+
+Recognized malformed/contradictory required prerequisite history raises
+`MalformedSemanticPrerequisiteHistory`. Established dependency integrity exceptions,
+including `MalformedHistoricalJ1History`, propagate unchanged. Unexpected SQLite,
+resource, application-definition and internal failures propagate unchanged rather
+than becoming eligibility findings. Fixed-definition validation and request
+construction remain outside stored-history exception translation.
+
+**Authority and deferred responsibilities.** Favorable eligibility is an observation
+in the caller snapshot, not durable execution authorization. Future dispatch must
+establish fresh prerequisites at its defined boundary. There is no allowance
+reservation, provider-spanning transaction or atomic remote-dispatch guarantee;
+final atomic financial enforcement remains separate. Employee inputs remain
+unverified, and `PROCESSABLE` never means paid.
+
+Provider calls, evaluation creation/completion, retry orchestration, lifecycle and
+counter mutation, question/context issuance, outcome application, inability-report
+execution, final processing/financial consumption, J3/J4 and API/UI remain deferred.
+No schema, dependency or configuration change was introduced. GitHub Actions and
+`.gitattributes` remain deferred.
+
+**Accepted verification.** Using Python 3.12.14 and locked offline uv, the final
+Slice 1 partial-field correction passed 418 new/directly affected tests and
+repository-wide Ruff lint/format across 56 eligible files, reusing unaffected
+accepted verification. The final Slice 2 correction passed 206 focused tests and
+repository-wide Ruff checks across 60 files. Slice 3 passed 185 new/directly
+affected tests and repository-wide Ruff checks across 61 files. Git whitespace
+checks passed at each accepted implementation checkpoint. These overlapping
+focused counts are not a combined full-suite total.
+
+These accepted results were reused for this README-only step; no pytest, Ruff or
+archive hashing was rerun. No full pytest suite was rerun for Milestone 13; the last
+accepted full regression remains the pre-Milestone-12 result of 3,245 tests plus
+7 historical subtests. This documentation step changes only README content and
+runs Git whitespace checks; it does not perform formal milestone closure.
+
 ### Repository inspection and authoritative design
 
 The authoritative working specification is present at
