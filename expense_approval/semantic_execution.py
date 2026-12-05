@@ -1,4 +1,4 @@
-"""Immutable execution records and read-only provenance; no execution producers.
+"""Admission-bound execution persistence and historical provenance.
 
 Local construction proves value consistency, never database origin, actual
 dispatch, provider authenticity, current eligibility or outcome authority.
@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
+from typing import Literal
 
 from expense_approval._revision_admission_replay import _IDENTITY, _identity
 from expense_approval.claim_input import ReimbursementCategory
@@ -23,6 +24,7 @@ from expense_approval.semantic_prerequisites import (
 )
 from expense_approval.semantic_requests import EvidenceAnchor, _validate_identifier
 from expense_approval.semantic_responses import _settings_threshold
+from expense_approval.settings import Settings
 from expense_approval.validation import parse_money, validate_invoice_date
 
 
@@ -44,6 +46,21 @@ class ExecutionProvenanceStatus(StrEnum):
     COMPLETED_UNATTESTED = "COMPLETED_UNATTESTED"
     CAPTURED = "CAPTURED"
     UNSUPPORTED = "UNSUPPORTED"
+
+
+class ExecutionAdmissionConflict(ValueError):
+    """An evaluation ID already belongs to a different or legacy operation."""
+
+
+class ExecutionAdmissionOutcome(StrEnum):
+    ADMITTED = "ADMITTED"
+    BLOCKED = "BLOCKED"
+
+
+class ExecutionAdmissionBlocker(StrEnum):
+    PREREQUISITES_NOT_MET = "PREREQUISITES_NOT_MET"
+    J1_EXECUTION_PROVENANCE_UNPROVEN = "J1_EXECUTION_PROVENANCE_UNPROVEN"
+    J1_EXECUTION_PROVENANCE_UNSUPPORTED = "J1_EXECUTION_PROVENANCE_UNSUPPORTED"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -120,6 +137,78 @@ class ExecutionAdmission:
         selected = a.historical_j1.selected_evaluation_id if a.historical_j1 else None
         if self.selected_j1_evaluation_id != selected:
             raise ValueError("Selected J1 differs from the assessment.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ExecutionAdmissionResult:
+    outcome: ExecutionAdmissionOutcome
+    assessment: SemanticPrerequisiteAssessment
+    admission: ExecutionAdmission | None = None
+    blocker: ExecutionAdmissionBlocker | None = None
+    replayed: bool = False
+
+    def __post_init__(self):
+        if type(self.outcome) is not ExecutionAdmissionOutcome:
+            raise TypeError("Admission outcome requires its enum.")
+        if type(self.assessment) is not SemanticPrerequisiteAssessment:
+            raise TypeError("Admission result requires its exact assessment.")
+        if type(self.replayed) is not bool:
+            raise TypeError("Replay marker requires a boolean.")
+        if self.outcome is ExecutionAdmissionOutcome.ADMITTED:
+            if (
+                type(self.admission) is not ExecutionAdmission
+                or self.admission.assessment != self.assessment
+                or self.blocker is not None
+            ):
+                raise ValueError("Admitted result requires its original record.")
+        else:
+            if (
+                self.admission is not None
+                or type(self.blocker) is not ExecutionAdmissionBlocker
+                or self.replayed
+            ):
+                raise ValueError("Blocked result cannot retain admission or replay.")
+            prerequisite_blocked = (
+                self.assessment.outcome is not PrerequisiteOutcome.ELIGIBLE
+            )
+            if prerequisite_blocked != (
+                self.blocker is ExecutionAdmissionBlocker.PREREQUISITES_NOT_MET
+            ):
+                raise ValueError("Blocker contradicts prerequisite findings.")
+            if not prerequisite_blocked and self.assessment.question_kind != "J2":
+                raise ValueError("Execution J1 gate requires a J2 assessment.")
+
+
+def admit_semantic_execution(
+    connection: sqlite3.Connection,
+    *,
+    evaluation_id: str,
+    evaluation_run_id: str,
+    target: EvidenceAnchor,
+    question_kind: Literal["J1", "J2"],
+    settings: Settings,
+    admitted_at: datetime,
+    retry_evaluation_id: str | None = None,
+) -> ExecutionAdmissionResult:
+    """Assess and atomically admit an attempt in caller-owned BEGIN IMMEDIATE.
+
+    Requires standard text decoding, enforced foreign keys and supported v2.
+    Results remain provisional until outer commit. Blockers create no records.
+    Replay returns corroborated history before current-state checks and grants
+    no new dispatch authority. No provider call or claim mutation occurs.
+    """
+    from expense_approval._semantic_execution_admission import _admit_execution
+
+    return _admit_execution(
+        connection,
+        evaluation_id=evaluation_id,
+        evaluation_run_id=evaluation_run_id,
+        target=target,
+        question_kind=question_kind,
+        settings=settings,
+        admitted_at=admitted_at,
+        retry_evaluation_id=retry_evaluation_id,
+    )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
