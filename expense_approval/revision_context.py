@@ -517,22 +517,100 @@ def _event_context(
     return event, context
 
 
-def _verify_obligation(
-    connection: sqlite3.Connection, obligation: ResponseObligation
-) -> None:
-    origin_event, origin = _event_context(connection, obligation.origin_event_id)
-    if (
-        origin_event["event_kind"] != CONTEXT_ESTABLISHED
-        or origin.obligation != obligation
-        or origin.state.anchor != obligation.origin_anchor
+def _direct_context_check(operation, *args, **kwargs):
+    return operation(*args, **kwargs)
+
+
+def _unsupported_context():
+    raise UnsupportedClaimEvidence("Required context material is unsupported.")
+
+
+class _UnsupportedContextFields(UnsupportedClaimEvidence):
+    """Prerequisite-only partial facts; legacy field readers remain unchanged."""
+
+    def __init__(self, supported, unsupported):
+        self.supported_fields = tuple(supported.items())
+        self.unsupported_fields = frozenset(unsupported)
+        super().__init__("Unsupported required context fields.")
+
+
+def _comparable_context_fields(connection, anchor, names, read_fields):
+    try:
+        return read_fields(connection, anchor, names), frozenset()
+    except _UnsupportedContextFields as error:
+        return dict(error.supported_fields), error.unsupported_fields
+    except UnsupportedClaimEvidence:
+        return {}, frozenset(names)
+
+
+def _compare_context_fields(left, right, message):
+    left_values, left_unsupported = left
+    right_values, right_unsupported = right
+    if any(
+        left_values[name] != right_values[name]
+        for name in left_values.keys() & right_values.keys()
+    ) or (
+        not left_unsupported and not right_unsupported and left_values != right_values
     ):
-        raise ValueError("Obligation does not match its immutable origin.")
-    if _revision_fields(
+        raise ValueError(message)
+    if left_unsupported or right_unsupported:
+        raise UnsupportedClaimEvidence("Unsupported required context comparisons.")
+
+
+def _verify_obligation_fields(connection, obligation, read_fields):
+    values = _comparable_context_fields(
         connection,
         obligation.origin_anchor,
         _fields(obligation.reason_code, binding=True),
-    ) != _snapshot_fields(obligation):
-        raise ValueError("Obligation snapshot contradicts origin evidence.")
+        read_fields,
+    )
+    _compare_context_fields(
+        values,
+        (_snapshot_fields(obligation), frozenset()),
+        "Obligation snapshot contradicts origin evidence.",
+    )
+
+
+def _verify_active_context_fields(connection, context, read_fields):
+    values = _comparable_context_fields(
+        connection,
+        context.state.anchor,
+        _fields(context.obligation.reason_code, binding=True),
+        read_fields,
+    )
+    _compare_context_fields(
+        values,
+        (_snapshot_fields(context.obligation), frozenset()),
+        "Active request is not applicable to current evidence.",
+    )
+
+
+def _verify_obligation(
+    connection: sqlite3.Connection,
+    obligation: ResponseObligation,
+    *,
+    read_fields=None,
+    event_reader=None,
+    check=None,
+) -> None:
+    if read_fields is None:
+        read_fields = _revision_fields
+    if event_reader is None:
+        event_reader = _event_context
+    if check is None:
+        check = _direct_context_check
+    origin_event, origin = event_reader(connection, obligation.origin_event_id)
+    if origin_event["event_kind"] != CONTEXT_ESTABLISHED or (
+        origin is not None
+        and (
+            origin.obligation != obligation
+            or origin.state.anchor != obligation.origin_anchor
+        )
+    ):
+        raise ValueError("Obligation does not match its immutable origin.")
+    if origin is None:
+        check(_unsupported_context)
+    check(_verify_obligation_fields, connection, obligation, read_fields)
     if obligation.action is RevisionAction.SEMANTIC_RESPONSE:
         question = _one(
             connection,
@@ -569,12 +647,62 @@ def _verify_obligation(
             raise ValueError("Question metadata contradicts obligation.")
 
 
+def _verify_carried_fields(connection, current, after, read_fields):
+    values = _comparable_context_fields(
+        connection,
+        after.anchor,
+        _fields(current.obligation.reason_code, binding=True),
+        read_fields,
+    )
+    _compare_context_fields(
+        values,
+        (_snapshot_fields(current.obligation), frozenset()),
+        "Carried request evidence changed.",
+    )
+
+
+def _verify_preserved_fields(connection, consumed, before, after, read_fields):
+    names = _fields(consumed.obligation.reason_code)
+    # Acquire both sides even when the first has unavailable fields, so a known
+    # mismatch or a recognized error on the other side cannot be concealed.
+    old = _comparable_context_fields(connection, before.anchor, names, read_fields)
+    new = _comparable_context_fields(connection, after.anchor, names, read_fields)
+    _compare_context_fields(old, new, "Awaiting response fields cannot change.")
+
+
+def _verify_supersession_fields(connection, before, after, read_fields):
+    fields, old_unsupported = _comparable_context_fields(
+        connection, before.anchor, _PURPOSE_FIELDS, read_fields
+    )
+    revised, new_unsupported = _comparable_context_fields(
+        connection, after.anchor, _PURPOSE_FIELDS, read_fields
+    )
+    known = fields.keys() & revised.keys()
+    if (
+        "employee_justification" in known
+        and fields["employee_justification"] != revised["employee_justification"]
+    ) or (
+        _J1_FIELDS <= known
+        and all(fields[name] == revised[name] for name in _J1_FIELDS)
+    ):
+        raise ValueError("Purpose supersession requires only item/category change.")
+    if old_unsupported or new_unsupported:
+        raise UnsupportedClaimEvidence("Unsupported required supersession fields.")
+
+
 def _verify_transition(
     connection: sqlite3.Connection,
     event: sqlite3.Row,
     current: RevisionContext,
     previous: RevisionContext,
+    *,
+    read_fields=None,
+    check=None,
 ) -> None:
+    if read_fields is None:
+        read_fields = _revision_fields
+    if check is None:
+        check = _direct_context_check
     before, after = previous.state, current.state
     if (
         before.anchor.claim_id != after.anchor.claim_id
@@ -640,20 +768,18 @@ def _verify_transition(
             or before.reason_code != after.reason_code
         ):
             raise ValueError("Carried request must retain its obligation and reason.")
-        if _revision_fields(
-            connection,
-            after.anchor,
-            _fields(current.obligation.reason_code, binding=True),
-        ) != _snapshot_fields(current.obligation):
-            raise ValueError("Carried request evidence changed.")
+        check(_verify_carried_fields, connection, current, after, read_fields)
     elif current.consumption is not None:
         consumed = current.consumption
         if consumed == previous.consumption:
-            names = _fields(consumed.obligation.reason_code)
-            if _revision_fields(connection, before.anchor, names) != _revision_fields(
-                connection, after.anchor, names
-            ):
-                raise ValueError("Awaiting response fields cannot change.")
+            check(
+                _verify_preserved_fields,
+                connection,
+                consumed,
+                before,
+                after,
+                read_fields,
+            )
         else:
             counter = ACTION_COUNTER[consumed.obligation.action]
             if (
@@ -668,12 +794,7 @@ def _verify_transition(
     elif previous.obligation is not None:
         if previous.obligation.action is not RevisionAction.SEMANTIC_RESPONSE:
             raise ValueError("Ordinary admission cannot retire a J1 request.")
-        fields = _revision_fields(connection, before.anchor, _PURPOSE_FIELDS)
-        revised = _revision_fields(connection, after.anchor, _PURPOSE_FIELDS)
-        if fields["employee_justification"] != revised["employee_justification"] or all(
-            fields[name] == revised[name] for name in _J1_FIELDS
-        ):
-            raise ValueError("Purpose supersession requires only item/category change.")
+        check(_verify_supersession_fields, connection, before, after, read_fields)
     for name in COUNTER_NAMES:
         if getattr(after.counters, name) - getattr(before.counters, name) != int(
             name == counter
@@ -681,7 +802,98 @@ def _verify_transition(
             raise ValueError("Context has an invalid counter transition.")
 
 
-def _verify_history(connection: sqlite3.Connection, event_id: str) -> RevisionContext:
+def _verify_context_record(
+    connection,
+    event,
+    context,
+    consumed_contexts,
+    origins,
+    *,
+    root=False,
+    read_fields=None,
+    event_reader=None,
+    check=None,
+):
+    """Check independent recognized-record invariants, including partial histories."""
+    if read_fields is None:
+        read_fields = _revision_fields
+    if event_reader is None:
+        event_reader = _event_context
+    if check is None:
+        check = _direct_context_check
+    if root:
+        if (
+            event["event_kind"] != CONTEXT_ESTABLISHED
+            or context.consumption is not None
+        ):
+            raise ValueError("Context history lacks an explicit establishment.")
+        if (
+            context.obligation is not None
+            and context.obligation.origin_event_id != event["event_id"]
+        ):
+            raise ValueError("A root context must establish its own obligation.")
+
+    obligations = [
+        value
+        for value in (
+            context.obligation,
+            context.consumption.obligation if context.consumption else None,
+        )
+        if value is not None
+    ]
+    for obligation in obligations:
+        identifier = obligation.context_id
+        if obligation is context.obligation and identifier in consumed_contexts:
+            raise ValueError("Consumed employee action cannot be reopened.")
+        if identifier in origins and origins[identifier] != obligation:
+            raise ValueError("Context identity cannot change its provenance.")
+        origins[identifier] = obligation
+        _verify_obligation(
+            connection,
+            obligation,
+            read_fields=read_fields,
+            event_reader=event_reader,
+            check=check,
+        )
+    if context.obligation is not None:
+        check(_verify_active_context_fields, connection, context, read_fields)
+    if context.consumption is not None:
+        consumed_contexts.add(context.consumption.obligation.context_id)
+        accepted_event, accepted = event_reader(
+            connection, context.consumption.admission_event_id
+        )
+        if accepted_event["event_kind"] != REVISION_ADMITTED or (
+            accepted is not None and accepted.consumption != context.consumption
+        ):
+            raise ValueError("Consumption does not identify its accepting event.")
+        if accepted is None:
+            check(_unsupported_context)
+    if context.last_semantic_decision_event_id is not None:
+        decision, decided = event_reader(
+            connection, context.last_semantic_decision_event_id
+        )
+        if (
+            decision["event_kind"] != CONTEXT_ESTABLISHED
+            or decision["claim_id"] != context.state.anchor.claim_id
+            or (
+                decided is not None
+                and (
+                    decided.state.anchor.claim_id != context.state.anchor.claim_id
+                    or decided.state.anchor.state_version
+                    > context.state.anchor.state_version
+                )
+            )
+        ):
+            raise ValueError("Invalid semantic decision provenance.")
+        if decided is None:
+            check(_unsupported_context)
+
+
+def _verify_history(
+    connection: sqlite3.Connection, event_id: str, *, read_fields=None
+) -> RevisionContext:
+    if read_fields is None:
+        read_fields = _revision_fields
     chain = []
     seen = set()
     current_id: str | None = event_id
@@ -717,57 +929,19 @@ def _verify_history(connection: sqlite3.Connection, event_id: str) -> RevisionCo
     origins = {}
     for index in range(len(chain) - 1, -1, -1):
         event, context = chain[index]
-        if index == len(chain) - 1:
-            if (
-                event["event_kind"] != CONTEXT_ESTABLISHED
-                or context.consumption is not None
-            ):
-                raise ValueError("Context history lacks an explicit establishment.")
-            if (
-                context.obligation is not None
-                and context.obligation.origin_event_id != event["event_id"]
-            ):
-                raise ValueError("A root context must establish its own obligation.")
-        else:
-            _verify_transition(connection, event, context, chain[index + 1][1])
-        if context.obligation is not None:
-            identifier = context.obligation.context_id
-            if identifier in consumed_contexts:
-                raise ValueError("Consumed employee action cannot be reopened.")
-            if identifier in origins and origins[identifier] != context.obligation:
-                raise ValueError("Context identity cannot change its provenance.")
-            origins[identifier] = context.obligation
-            _verify_obligation(connection, context.obligation)
-            if _revision_fields(
-                connection,
-                context.state.anchor,
-                _fields(context.obligation.reason_code, binding=True),
-            ) != _snapshot_fields(context.obligation):
-                raise ValueError(
-                    "Active request is not applicable to current evidence."
-                )
-        if context.consumption is not None:
-            consumed_contexts.add(context.consumption.obligation.context_id)
-            _verify_obligation(connection, context.consumption.obligation)
-            accepted_event, accepted = _event_context(
-                connection, context.consumption.admission_event_id
+        if index != len(chain) - 1:
+            _verify_transition(
+                connection, event, context, chain[index + 1][1], read_fields=read_fields
             )
-            if (
-                accepted_event["event_kind"] != REVISION_ADMITTED
-                or accepted.consumption != context.consumption
-            ):
-                raise ValueError("Consumption does not identify its accepting event.")
-        if context.last_semantic_decision_event_id is not None:
-            decision, decided = _event_context(
-                connection, context.last_semantic_decision_event_id
-            )
-            if (
-                decision["event_kind"] != CONTEXT_ESTABLISHED
-                or decided.state.anchor.claim_id != context.state.anchor.claim_id
-                or decided.state.anchor.state_version
-                > context.state.anchor.state_version
-            ):
-                raise ValueError("Invalid semantic decision provenance.")
+        _verify_context_record(
+            connection,
+            event,
+            context,
+            consumed_contexts,
+            origins,
+            root=index == len(chain) - 1,
+            read_fields=read_fields,
+        )
     return chain[0][1]
 
 

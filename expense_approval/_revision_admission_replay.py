@@ -335,12 +335,94 @@ def _projections(revision: sqlite3.Row, identity: dict[str, str] | None) -> None
                 raise ValueError("Identity contradicts captured evidence.")
 
 
+def _direct_check(operation, *args, **kwargs):
+    return operation(*args, **kwargs)
+
+
+def _receipt_context_consistency(
+    connection, event, receipt, result, verify_history, read_context, check
+):
+    request = receipt["request"]
+    before, after = result.before, result.after
+    admitted = result.outcome is RevisionOutcome.ADMITTED
+    mutates = admitted or result.outcome is RevisionOutcome.POLICY_RESTRICTION
+    context = None
+    if receipt["context_before"] is not None:
+        context = check(read_context, receipt["context_before"])
+        if result.context_before_event_id is None or (
+            context is not None and context.state != before
+        ):
+            raise ValueError("Before-context does not match immutable history.")
+        verified = check(verify_history, connection, result.context_before_event_id)
+        if verified is not None and context is not None and verified != context:
+            raise ValueError("Before-context does not match immutable history.")
+    elif result.context_before_event_id is not None:
+        raise ValueError("Missing before-context snapshot.")
+    if mutates:
+        if (
+            receipt["context_before"] is None
+            or request["context_event_id"] != result.context_before_event_id
+        ):
+            raise ValueError("Invalid admission context transition.")
+        successor = check(read_context, receipt["context_after"])
+        if successor is not None and (
+            successor.state != after
+            or successor.previous_context_event_id != result.context_before_event_id
+        ):
+            raise ValueError("Invalid admission context transition.")
+        verified = check(verify_history, connection, event["event_id"])
+        if verified is not None and successor is not None and verified != successor:
+            raise ValueError("Invalid admission context transition.")
+        if successor is not None:
+            consumed = successor.consumption
+            if (
+                admitted
+                and result.action is not RevisionAction.ORDINARY_CORRECTION
+                and (
+                    consumed is None
+                    or consumed.admission_event_id != result.operation_id
+                    or consumed.obligation.action is not result.action
+                    or (
+                        context is not None
+                        and consumed.obligation != context.obligation
+                    )
+                )
+            ):
+                raise ValueError("Counted action/consumption mismatch.")
+            if (
+                admitted
+                and result.action is RevisionAction.ORDINARY_CORRECTION
+                and context is not None
+                and consumed != context.consumption
+            ):
+                raise ValueError("Ordinary correction invented consumption.")
+    elif receipt["context_after"] is not None:
+        raise ValueError("Rejection has an after-context.")
+    return context
+
+
 def _historical_consistency(
     connection: sqlite3.Connection,
     event: sqlite3.Row,
     receipt: dict[str, Any],
     result: RevisionAdmissionResult,
+    *,
+    verify_history=None,
+    check=None,
+    read_context=None,
+    check_capture=None,
+    check_projections=None,
 ) -> None:
+    if verify_history is None:
+        verify_history = _verify_history
+    if check is None:
+        check = _direct_check
+    if read_context is None:
+        read_context = _context
+    if check_capture is None:
+        check_capture = _capture
+    if check_projections is None:
+        check_projections = _projections
     request = receipt["request"]
     before, after = result.before, result.after
     admitted = result.outcome is RevisionOutcome.ADMITTED
@@ -382,7 +464,7 @@ def _historical_consistency(
     ) or result.expected_anchor.revision_id != before.anchor.revision_id:
         raise ValueError("Request/result guards disagree.")
     accepted = _accepted_revision(connection, before.anchor)
-    _projections(accepted, receipt["identity_before"])
+    check(check_projections, accepted, receipt["identity_before"])
     if not admitted and receipt["identity_after"] != receipt["identity_before"]:
         raise ValueError("Unaccepted candidate changed identity.")
     original = receipt["original_submission"]
@@ -412,47 +494,16 @@ def _historical_consistency(
         or stored["evidence_version"] != 1
     ):
         raise ValueError("Missing original submission provenance.")
-    context = None
-    if receipt["context_before"] is not None:
-        context = _context(receipt["context_before"])
-        if (
-            result.context_before_event_id is None
-            or context.state != before
-            or _verify_history(connection, result.context_before_event_id) != context
-        ):
-            raise ValueError("Before-context does not match immutable history.")
-    elif result.context_before_event_id is not None:
-        raise ValueError("Missing before-context snapshot.")
-    if mutates:
-        successor = _context(receipt["context_after"])
-        if (
-            context is None
-            or request["context_event_id"] != result.context_before_event_id
-            or successor.state != after
-            or successor.previous_context_event_id != result.context_before_event_id
-            or _verify_history(connection, event["event_id"]) != successor
-        ):
-            raise ValueError("Invalid admission context transition.")
-        consumed = successor.consumption
-        if (
-            admitted
-            and result.action is not RevisionAction.ORDINARY_CORRECTION
-            and (
-                consumed is None
-                or consumed.admission_event_id != result.operation_id
-                or consumed.obligation != context.obligation
-                or consumed.obligation.action is not result.action
-            )
-        ):
-            raise ValueError("Counted action/consumption mismatch.")
-        if (
-            admitted
-            and result.action is RevisionAction.ORDINARY_CORRECTION
-            and consumed != context.consumption
-        ):
-            raise ValueError("Ordinary correction invented consumption.")
-    elif receipt["context_after"] is not None:
-        raise ValueError("Rejection has an after-context.")
+    context = check(
+        _receipt_context_consistency,
+        connection,
+        event,
+        receipt,
+        result,
+        verify_history,
+        read_context,
+        check,
+    )
     details = receipt["details"]
     _members(details, ("reason_code", "validation_issues", "blocking_claim_id"))
     if (
@@ -503,9 +554,17 @@ def _historical_consistency(
             for issue in result.validation_issues
         ):
             raise ValueError("Uncontrolled structural diagnostic.")
-    _rejection_context(result, request, context)
-    _context_availability(connection, result, context)
-    _validate_candidate_diagnostics(connection, result, request, context, business)
+    if context is not None or not mutates:
+        check(_rejection_context, result, request, context)
+        check(_context_availability, connection, result, context)
+        check(
+            _validate_candidate_diagnostics,
+            connection,
+            result,
+            request,
+            context,
+            business,
+        )
     revision = None
     if result.attempted_revision_id is not None:
         revision = _one(
@@ -533,7 +592,11 @@ def _historical_consistency(
         ):
             raise ValueError("Attempted revision contradicts receipt.")
         if mutates:
-            _projections(revision, receipt["identity_after"] if admitted else None)
+            check(
+                check_projections,
+                revision,
+                receipt["identity_after"] if admitted else None,
+            )
             validate_invoice_date(_date_text(revision["invoice_date"]), business)
             assessment = result.allowance
             if revision[
@@ -551,7 +614,15 @@ def _historical_consistency(
                 )
             ):
                 raise ValueError("Financial period/candidate mismatch.")
-            _accepted_applicability(connection, context, result, revision)
+            if context is not None:
+                check(
+                    _accepted_applicability,
+                    connection,
+                    context,
+                    result,
+                    revision,
+                    check_capture=check_capture,
+                )
         elif any(
             revision[name] is not None
             for name in (
@@ -594,7 +665,11 @@ def _accepted_applicability(
     context: RevisionContext,
     result: RevisionAdmissionResult,
     revision: sqlite3.Row,
+    *,
+    check_capture=None,
 ) -> None:
+    if check_capture is None:
+        check_capture = _capture
     if result.action is not RevisionAction.ORDINARY_CORRECTION:
         if (
             _assess_counted_action_eligibility(
@@ -605,7 +680,9 @@ def _accepted_applicability(
             raise ValueError("Mutation lacks an applicable opportunity.")
     # Fully captured inputs permit corroborating all field comparisons as well.
     old = _accepted_revision(connection, result.before.anchor)
-    if _capture(old["raw_evidence_json"]) or _capture(revision["raw_evidence_json"]):
+    if check_capture(old["raw_evidence_json"]) or check_capture(
+        revision["raw_evidence_json"]
+    ):
         return
     current = ClaimInput.model_validate(
         {
@@ -815,6 +892,72 @@ def _validate_candidate_diagnostics(
             raise ValueError("Eligible invoice recorded as invalid date.")
 
 
+def _corroborate_revision_receipt(
+    connection,
+    event,
+    *,
+    verify_history=None,
+    check=None,
+    read_context=None,
+    check_capture=None,
+    check_projections=None,
+):
+    """Corroborate supported receipt facts; resource/internal failures escape."""
+    if check is None:
+        check = _direct_check
+    if check_capture is None:
+        check_capture = _capture
+    receipt = _strict_json(event["details_json"])
+    _members(
+        receipt,
+        (
+            "format",
+            "version",
+            "request",
+            "result",
+            "occurred_at",
+            "context_before",
+            "context_after",
+            "identity_before",
+            "identity_after",
+            "original_submission",
+            "attempt_event_id",
+            "details",
+        ),
+    )
+    if receipt["format"] != "revision-admission-receipt":
+        raise ValueError("Invalid revision receipt format.")
+    _integer(receipt["version"], 1)
+    original = receipt["request"]
+    _members(original, _REQUEST)
+    _text(original["claim_id"])
+    _text(original["context_event_id"])
+    RevisionAction(original["action"])
+    if original["expected_status"] not in _STATUSES:
+        raise ValueError("Invalid expected status.")
+    for name in ("expected_evidence_version", "expected_state_version"):
+        _integer(original[name])
+        if original[name] <= 0:
+            raise ValueError("Invalid expected version.")
+    incomplete = check(check_capture, original["raw_evidence_json"])
+    result = _result(receipt["result"])
+    _stamp(receipt["occurred_at"])
+    _identity(receipt["identity_before"])
+    _identity(receipt["identity_after"])
+    _historical_consistency(
+        connection,
+        event,
+        receipt,
+        result,
+        verify_history=verify_history,
+        check=check,
+        read_context=read_context,
+        check_capture=check_capture,
+        check_projections=check_projections,
+    )
+    return receipt, result, incomplete
+
+
 def replay_revision(
     connection: sqlite3.Connection, event: sqlite3.Row, request: dict[str, Any]
 ) -> RevisionAdmissionResult:
@@ -822,44 +965,8 @@ def replay_revision(
     if event["event_kind"] not in (REVISION_ADMITTED, REVISION_RESTRICTED, _REJECTED):
         raise OperationIdConflict("Operation ID identifies an unrelated event.")
     try:
-        receipt = _strict_json(event["details_json"])
-        _members(
-            receipt,
-            (
-                "format",
-                "version",
-                "request",
-                "result",
-                "occurred_at",
-                "context_before",
-                "context_after",
-                "identity_before",
-                "identity_after",
-                "original_submission",
-                "attempt_event_id",
-                "details",
-            ),
-        )
-        if receipt["format"] != "revision-admission-receipt":
-            raise ValueError("Invalid revision receipt format.")
-        _integer(receipt["version"], 1)
+        receipt, result, incomplete = _corroborate_revision_receipt(connection, event)
         original = receipt["request"]
-        _members(original, _REQUEST)
-        _text(original["claim_id"])
-        _text(original["context_event_id"])
-        RevisionAction(original["action"])
-        if original["expected_status"] not in _STATUSES:
-            raise ValueError("Invalid expected status.")
-        for name in ("expected_evidence_version", "expected_state_version"):
-            _integer(original[name])
-            if original[name] <= 0:
-                raise ValueError("Invalid expected version.")
-        incomplete = _capture(original["raw_evidence_json"])
-        result = _result(receipt["result"])
-        _stamp(receipt["occurred_at"])
-        _identity(receipt["identity_before"])
-        _identity(receipt["identity_after"])
-        _historical_consistency(connection, event, receipt, result)
     except (
         KeyError,
         TypeError,

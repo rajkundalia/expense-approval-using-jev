@@ -948,20 +948,26 @@ def _historical_consistency(connection, event, result, raw):
         raise ValueError("Invoice period mismatch.")
 
 
+def _corroborate_initial_receipt(connection, event):
+    """Corroborate supported receipt facts; resource/internal failures escape."""
+    receipt = _strict_json(event["details_json"])
+    _members(receipt, ("format", "version", "request", "result"))
+    if receipt["format"] != "initial-admission-receipt":
+        raise ValueError("Invalid receipt format.")
+    _integer(receipt["version"], 1)
+    request = receipt["request"]
+    _members(request, ("action_kind", "raw_evidence_json"))
+    if request["action_kind"] != "INITIAL_ADMISSION":
+        raise ValueError("Invalid receipt action.")
+    incomplete = _capture(request["raw_evidence_json"], initial=True)
+    result = _result_from_payload(receipt["result"])
+    _historical_consistency(connection, event, result, request["raw_evidence_json"])
+    return result, request["raw_evidence_json"], incomplete
+
+
 def _read_initial_receipt(connection, event):
     try:
-        receipt = _strict_json(event["details_json"])
-        _members(receipt, ("format", "version", "request", "result"))
-        if receipt["format"] != "initial-admission-receipt":
-            raise ValueError("Invalid receipt format.")
-        _integer(receipt["version"], 1)
-        request = receipt["request"]
-        _members(request, ("action_kind", "raw_evidence_json"))
-        if request["action_kind"] != "INITIAL_ADMISSION":
-            raise ValueError("Invalid receipt action.")
-        incomplete = _capture(request["raw_evidence_json"], initial=True)
-        result = _result_from_payload(receipt["result"])
-        _historical_consistency(connection, event, result, request["raw_evidence_json"])
+        result, raw, incomplete = _corroborate_initial_receipt(connection, event)
     except (
         KeyError,
         TypeError,
@@ -973,7 +979,7 @@ def _read_initial_receipt(connection, event):
         raise MalformedOperationReceipt(
             "Stored initial-admission receipt is malformed or inconsistent."
         ) from None
-    return result, request["raw_evidence_json"], incomplete
+    return result, raw, incomplete
 
 
 def admit_initial_claim(
