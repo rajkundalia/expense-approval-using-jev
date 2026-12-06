@@ -21,6 +21,7 @@ from expense_approval.evaluation_store import _validate_stored_evaluation
 from expense_approval.initial_admission import _date_text, _money_text, _one
 from expense_approval.revision_admission import RevisionState, _operation_id
 from expense_approval.revision_context import (
+    _CONTEXT_EVENTS,
     CONTEXT_ESTABLISHED,
     _event_context,
     parse_revision_context,
@@ -508,6 +509,35 @@ def _corroborate_receipt_core(connection, event, record):
     if record.selection is not None:
         for candidate in record.selection.candidates:
             _validate_candidate_observation(connection, candidate)
+    if record.terminal_decision_event_id is not None:
+        # Retirement establishes absence of active after-context authority. A
+        # recognized context at that very state contradicts the receipt even
+        # when the historical source reader is bounded to the before-state.
+        for raw in _rows(
+            connection,
+            "SELECT * FROM claim_events WHERE claim_id=? AND event_kind IN (?,?,?)",
+            (command.target.claim_id, *_CONTEXT_EVENTS),
+        ):
+            envelope = _object(raw["details_json"]).get("context_after")
+            if type(envelope) is not dict:
+                continue
+            anchor = envelope.get("anchor")
+            if (
+                type(anchor) is not dict
+                or anchor.get("state_version") != record.after.anchor.state_version
+            ):
+                continue
+            if (
+                envelope.get("format") != "revision-admission-context"
+                or envelope.get("version") != 1
+            ):
+                unsupported = True
+                continue
+            _, context = _event_context(connection, raw["event_id"])
+            if context.state.anchor.state_version == record.after.anchor.state_version:
+                raise app.MalformedJ1ApplicationHistory(
+                    "Terminal retirement conflicts with an after-state context."
+                )
     if (
         record.assessment is not None
         and record.assessment.financial.assessment is not None
@@ -533,7 +563,7 @@ def _corroborate_receipt_core(connection, event, record):
         )
 
 
-def _header_scope(envelope, claim_id, evaluation_id):
+def _header_scope(envelope, claim_id, evaluation_id, emitted_context_event_id=None):
     """Read only the fixed v1 command header; never dispatch from stored names."""
     if (
         envelope.get("format") != "j1-application-receipt"
@@ -542,7 +572,15 @@ def _header_scope(envelope, claim_id, evaluation_id):
     ):
         return False
     try:
-        fields = envelope["record"]["fields"]["command"]["fields"]
+        record_fields = envelope["record"]["fields"]
+        if type(record_fields) is not dict:
+            return False
+        if (
+            emitted_context_event_id is not None
+            and record_fields.get("issued_context_event_id") == emitted_context_event_id
+        ):
+            return True
+        fields = record_fields["command"]["fields"]
         target = fields["target"]["fields"]
         return (
             fields["evaluation_id"] == evaluation_id or target["claim_id"] == claim_id
@@ -604,7 +642,12 @@ def _canonical_application(connection, duplicate):
 
 
 def _discover_application_history(
-    connection, *, claim_id, evaluation_id, _defer_unsupported=False
+    connection,
+    *,
+    claim_id,
+    evaluation_id,
+    _defer_unsupported=False,
+    _emitted_context_event_id=None,
 ):
     """Complete relevant cross-operation core checks before unsupported return."""
     _require_snapshot(connection)
@@ -625,7 +668,9 @@ def _discover_application_history(
             if outer_scope:
                 raise
             continue
-        if not outer_scope and not _header_scope(envelope, claim_id, evaluation_id):
+        if not outer_scope and not _header_scope(
+            envelope, claim_id, evaluation_id, _emitted_context_event_id
+        ):
             continue
         if any(
             event[name] is None

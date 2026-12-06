@@ -315,7 +315,7 @@ def save(c, value, *, outer=None):
     )
 
 
-def test_command_normalization_secrets_and_no_lifecycle_api(connection):
+def test_command_normalization_secrets(connection):
     source = captured(connection)
     first = command(source)
     equivalent = app.J1ApplicationCommand.from_settings(
@@ -329,7 +329,6 @@ def test_command_normalization_secrets_and_no_lifecycle_api(connection):
     )
     assert first == equivalent
     assert first.occurred_at.tzinfo is timezone.utc
-    assert not hasattr(app, "apply_j1_outcome")
     with pytest.raises(FrozenInstanceError):
         first.evaluation_id = "changed"
     assert "different" not in repr(first)
@@ -1024,7 +1023,7 @@ def test_claimed_creation_and_completion_facts_are_corroborated(connection):
             app.read_j1_application(connection, operation_id=value.command.operation_id)
 
 
-def test_recovery_record_core_and_history_without_installing_origin_guard(connection):
+def test_recovery_record_core_and_history_with_shared_origin_guard(connection):
     source = captured(connection, failure="TIMEOUT")
     with write_transaction(connection):
         failure = lifecycle(

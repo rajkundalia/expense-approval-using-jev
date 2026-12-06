@@ -1,4 +1,4 @@
-"""J1 application values and read-only history; no lifecycle application API.
+"""Guarded local J1 application and historical receipts.
 
 Constructed values establish consistency, not persistence origin, provider
 authenticity, dispatch permission or current J2 admission authority.
@@ -743,6 +743,27 @@ def read_j1_application(connection, *, operation_id):
     from expense_approval._j1_application_history import _read_application
 
     return _read_application(connection, operation_id=operation_id)
+
+
+def apply_j1_outcome(
+    connection, *, operation_id, evaluation_id, target, settings, occurred_at
+):
+    """Apply supported semantic J1 in a caller-owned short BEGIN IMMEDIATE.
+
+    Results are provisional until outer commit. Technical referral and named
+    retry recovery issuance are deferred and record NO_APPLICATION_AUTHORITY.
+    A handoff is only an assertion for fresh J2 assessment, never permission.
+    """
+    from expense_approval._j1_application_store import _apply
+
+    command = J1ApplicationCommand.from_settings(
+        operation_id=operation_id,
+        evaluation_id=evaluation_id,
+        target=target,
+        settings=settings,
+        occurred_at=occurred_at,
+    )
+    return _apply(connection, command)
 
 
 def encode_j1_application(record):

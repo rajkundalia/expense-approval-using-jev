@@ -887,6 +887,14 @@ def _verify_context_record(
             raise ValueError("Invalid semantic decision provenance.")
         if decided is None:
             check(_unsupported_context)
+    if (
+        event["event_kind"] == CONTEXT_ESTABLISHED
+        and context.mode is ContextMode.AWAITING_EVALUATION
+        and context.state.reason_code == PENDING_EVALUATION_REASON
+    ):
+        from expense_approval._j1_application_origin import _verify_recovery_origin
+
+        check(_verify_recovery_origin, connection, event, context)
 
 
 def _verify_history(
