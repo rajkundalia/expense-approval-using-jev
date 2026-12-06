@@ -8,7 +8,7 @@ from expense_approval._j1_application_financial import (
 from expense_approval._revision_admission_store import _blocking_owner
 from expense_approval._semantic_prerequisite_eligibility import _reconstruct_candidate
 from expense_approval._semantic_prerequisite_reader import _read_prerequisite_snapshot
-from expense_approval.decision_policy import DecisionContext, PolicyAction, recommend_j1
+from expense_approval.decision_policy import DecisionContext, recommend_j1
 from expense_approval.revision_context import ContextMode
 from expense_approval.semantic_execution import ExecutionProvenanceStatus as Status
 from expense_approval.semantic_responses import (
@@ -44,12 +44,13 @@ def _assess(connection, command, execution):
         Status.UNSUPPORTED: app.ApplicationBlocker.SOURCE_UNSUPPORTED,
     }.get(execution.status)
     result = None
+    failure = None
     if execution.status is Status.CAPTURED:
         a, capture = execution.admission.assessment, execution.capture
         if capture.disposition is not None:
             blocker = app.ApplicationBlocker.STALE_CAPTURE
         elif capture.failure_code is not None:
-            blocker = app.ApplicationBlocker.NO_APPLICATION_AUTHORITY
+            failure = app.J1ApplicationFailure("RECORDED_FAILURE", capture.failure_code)
         else:
             try:
                 result = InterpretedChoice(
@@ -58,8 +59,8 @@ def _assess(connection, command, execution):
                     min_confidence=a.min_confidence,
                     min_probability_margin=a.min_probability_margin,
                 )
-            except ResponseInterpretationError:
-                blocker = app.ApplicationBlocker.NO_APPLICATION_AUTHORITY
+            except ResponseInterpretationError as error:
+                failure = app.J1ApplicationFailure(error.kind, error.reason)
     if blocker is None:
         if (
             snapshot.admission is None
@@ -82,8 +83,17 @@ def _assess(connection, command, execution):
             blocker = app.ApplicationBlocker.NO_APPLICATION_AUTHORITY
         elif owner is not None:
             blocker = app.ApplicationBlocker.IDENTITY_BLOCKED
+        elif (
+            context is not None
+            and context.context.mode is ContextMode.NO_EMPLOYEE_ACTION
+            and (
+                context.context.state.reason_code != "TECHNICAL_FAILURE"
+                or execution.admission.assessment.retry is None
+            )
+        ):
+            blocker = app.ApplicationBlocker.NO_APPLICATION_AUTHORITY
     recommendation = None
-    if blocker is None:
+    if blocker is None and failure is None:
         counts = snapshot.current.counters
         recommendation = recommend_j1(
             result=result,
@@ -95,18 +105,6 @@ def _assess(connection, command, execution):
                 counts.semantic_responses,
             ),
         )
-        if (
-            context is not None
-            and context.context.mode is ContextMode.NO_EMPLOYEE_ACTION
-            and (
-                context.context.state.reason_code != "TECHNICAL_FAILURE"
-                or execution.admission.assessment.retry is None
-                or recommendation.action is PolicyAction.CONTINUE_TO_J2
-            )
-        ):
-            # Slice 3 owns successful matching recovery issuance. Other
-            # supported semantic results still use the ordinary J1 matrix.
-            blocker = app.ApplicationBlocker.NO_APPLICATION_AUTHORITY
     if blocker is not None:
         financial = app.FinancialObservation(app.ObservationSupport.NOT_ASSESSED)
     else:
@@ -115,7 +113,7 @@ def _assess(connection, command, execution):
         )
         if financial.support is app.ObservationSupport.UNSUPPORTED:
             blocker = app.ApplicationBlocker.FINANCIAL_EVIDENCE_UNSUPPORTED
-        elif (
+        elif failure is None and (
             command.min_confidence,
             command.min_probability_margin,
         ) != (a.min_confidence, a.min_probability_margin):
@@ -136,4 +134,5 @@ def _assess(connection, command, execution):
         observation,
         recommendation if blocker is None else None,
         snapshot.current,
+        failure if blocker is None else None,
     )

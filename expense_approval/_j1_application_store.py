@@ -11,7 +11,7 @@ from expense_approval._revision_admission_store import _context_payload, _state
 from expense_approval.claim_store import get_claim
 from expense_approval.decision_policy import PolicyAction, PolicyReason
 from expense_approval.initial_admission import _one
-from expense_approval.revision_admission import COUNTER_NAMES
+from expense_approval.revision_admission import COUNTER_NAMES, PENDING_EVALUATION_REASON
 from expense_approval.revision_context import (
     _REQUEST_ACTIONS,
     CONTEXT_ESTABLISHED,
@@ -95,9 +95,16 @@ def _persist(connection, record):
 
 
 def _effects(
-    command, before, observation, selection, assessment, recommendation, current
+    command,
+    before,
+    observation,
+    selection,
+    assessment,
+    recommendation,
+    current,
+    failure,
 ):
-    reason = recommendation.reason
+    reason = recommendation.reason if recommendation is not None else None
     prior = (
         observation.context.last_semantic_decision_event_id
         if observation.context
@@ -106,7 +113,7 @@ def _effects(
     values = dict(
         command=command,
         outcome=app.ApplicationOutcome.APPLIED,
-        reason=reason.value,
+        reason="TECHNICAL_FAILURE" if failure is not None else reason.value,
         before=before,
         after=before,
         context_before=observation,
@@ -114,12 +121,47 @@ def _effects(
         selection=selection,
         assessment=assessment,
         recommendation=recommendation,
+        failure=failure,
         prior_semantic_decision_event_id=prior,
     )
-    if recommendation.action is PolicyAction.CONTINUE_TO_J2:
+    if (
+        recommendation is not None
+        and recommendation.action is PolicyAction.CONTINUE_TO_J2
+    ):
+        after = before
+        if (
+            observation.context is not None
+            and observation.context.mode is ContextMode.NO_EMPLOYEE_ACTION
+        ):
+            identifier = str(uuid4())
+            after = replace(
+                before,
+                anchor=replace(
+                    before.anchor,
+                    status="HUMAN_REVIEW",
+                    state_version=before.anchor.state_version + 1,
+                ),
+                reason_code=PENDING_EVALUATION_REASON,
+                question_event_id=None,
+            )
+            context = RevisionContext(
+                after,
+                ContextMode.AWAITING_EVALUATION,
+                None,
+                None,
+                observation.event_id,
+                identifier,
+            )
+            values.update(
+                after=after,
+                issued_context_event_id=identifier,
+                context_after=app.ContextObservation(
+                    app.ObservationSupport.SUPPORTED, identifier, context
+                ),
+            )
         values.update(
             outcome=app.ApplicationOutcome.HANDOFF,
-            recorded_handoff_anchor=before.anchor,
+            recorded_handoff_anchor=after.anchor,
         )
     else:
         terminal = reason is PolicyReason.J1_OTHER
@@ -135,7 +177,7 @@ def _effects(
                 else "HUMAN_REVIEW",
                 state_version=before.anchor.state_version + 1,
             ),
-            reason_code=reason.value,
+            reason_code=values["reason"],
             question_event_id=None,
         )
         values["after"] = after
@@ -177,7 +219,7 @@ def _effects(
                 obligation,
                 None,
                 observation.event_id,
-                identifier,
+                prior if failure is not None else identifier,
             )
             values.update(
                 issued_context_event_id=identifier,
@@ -286,7 +328,7 @@ def _apply(connection, command):
             "ANOTHER_CANDIDATE_SELECTED",
             selection=selection,
         )
-    assessment, observation, recommendation, current = _assess(
+    assessment, observation, recommendation, current, failure = _assess(
         connection, command, execution
     )
     if unsupported:
@@ -311,6 +353,13 @@ def _apply(connection, command):
     return _persist(
         connection,
         _effects(
-            command, before, observation, selection, assessment, recommendation, current
+            command,
+            before,
+            observation,
+            selection,
+            assessment,
+            recommendation,
+            current,
+            failure,
         ),
     )

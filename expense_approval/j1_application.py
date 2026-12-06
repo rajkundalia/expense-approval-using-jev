@@ -748,10 +748,10 @@ def read_j1_application(connection, *, operation_id):
 def apply_j1_outcome(
     connection, *, operation_id, evaluation_id, target, settings, occurred_at
 ):
-    """Apply supported semantic J1 in a caller-owned short BEGIN IMMEDIATE.
+    """Apply supported captured J1 in a caller-owned short BEGIN IMMEDIATE.
 
-    Results are provisional until outer commit. Technical referral and named
-    retry recovery issuance are deferred and record NO_APPLICATION_AUTHORITY.
+    Results are provisional until outer commit. Technical failures refer to
+    review; successful named J1 retries can establish a recovery handoff.
     A handoff is only an assertion for fresh J2 assessment, never permission.
     """
     from expense_approval._j1_application_store import _apply

@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 from test_execution_provenance import corruption
-from test_j1_application import captured, handoff, lifecycle, save
+from test_j1_application import captured
 from test_revision_admission_execution import attempt
 from test_revision_context import NOW, payload
 from test_semantic_prerequisite_reader import admit, snapshot
@@ -379,17 +379,25 @@ def test_stale_skips_current_finances_and_replays_after_change(connection, monke
 
 
 @pytest.mark.parametrize("failure,body", [("TIMEOUT", None), (None, "{}")])
-def test_deferred_technical_paths_have_no_effect(connection, failure, body):
+def test_technical_paths_issue_review_without_changing_evidence(
+    connection, failure, body
+):
     c = connection
     source = captured(c, failure=failure, body=body)
     with write_transaction(c):
         before = snapshot(c)
         result = apply(c, source)
-        assert result.record.reason == "NO_APPLICATION_AUTHORITY"
-        assert result.record.outcome is app.ApplicationOutcome.BLOCKED
-        assert result.record.before == result.record.after
+        assert result.record.reason == "TECHNICAL_FAILURE"
+        assert result.record.outcome is app.ApplicationOutcome.APPLIED
+        assert result.record.after.anchor.status == "HUMAN_REVIEW"
+        assert result.record.before.counters == result.record.after.counters
+        assert (
+            result.record.before.anchor.evidence_version
+            == result.record.after.anchor.evidence_version
+        )
         after = snapshot(c)
-        assert before[:2] == after[:2]
+        assert before[1] == after[1]
+        assert before[3] == after[3]
 
 
 @pytest.mark.parametrize("stage", ["context", "receipt", "guard"])
@@ -510,24 +518,10 @@ def test_financial_opaque_raw_suffices_and_dependency_failure_propagates(
 
 
 def recovery_fixture(c, *, label="WELLNESS", reliable=True, recover=True):
-    """Fixtures only: Slice 3 has no authorized issuance in this checkpoint."""
+    """Produce supported technical referral and optional recovery through public APIs."""
     failed = captured(c, failure="TIMEOUT")
     with write_transaction(c):
-        record = lifecycle(
-            c,
-            failed,
-            None,
-            failure=app.J1ApplicationFailure("RECORDED_FAILURE", "TIMEOUT"),
-        )
-        record = replace(
-            record,
-            command=replace(record.command, occurred_at=NOW + timedelta(seconds=20)),
-        )
-        save(c, record)
-        c.execute(
-            "UPDATE claims SET status='HUMAN_REVIEW',reason_code='TECHNICAL_FAILURE',state_version=2 WHERE claim_id=?",
-            (failed.assessment.target_anchor.claim_id,),
-        )
+        apply(c, failed, occurred_at=NOW + timedelta(seconds=20))
     retry = captured(
         c,
         existing_claim_id=failed.assessment.target_anchor.claim_id,
@@ -539,12 +533,7 @@ def recovery_fixture(c, *, label="WELLNESS", reliable=True, recover=True):
     if not recover:
         return failed, retry, None
     with write_transaction(c):
-        recovery = handoff(c, retry)
-        save(c, recovery)
-        c.execute(
-            "UPDATE claims SET reason_code='REVISION_ADMITTED_PENDING_EVALUATION',state_version=3 WHERE claim_id=?",
-            (failed.assessment.target_anchor.claim_id,),
-        )
+        recovery = apply(c, retry, occurred_at=NOW + timedelta(seconds=30)).record
     return failed, retry, recovery
 
 
@@ -562,7 +551,8 @@ def recovery_fixture(c, *, label="WELLNESS", reliable=True, recover=True):
 )
 def test_shared_recovery_origin_guard(connection, damage):
     c = connection
-    failed, retry, recovery = recovery_fixture(c)
+    _, retry, recovery = recovery_fixture(c)
+    unrelated = captured(c) if damage == "wrong-owner" else None
     with write_transaction(c):
         if damage:
             with corruption(c):
@@ -609,9 +599,10 @@ def test_shared_recovery_origin_guard(connection, damage):
                         (retry.evaluation_id,),
                     )
                 else:
+                    c.execute("PRAGMA defer_foreign_keys=ON")
                     c.execute(
                         "UPDATE claim_events SET evaluation_id=? WHERE event_id=?",
-                        (failed.evaluation_id, recovery.command.operation_id),
+                        (unrelated.evaluation_id, recovery.command.operation_id),
                     )
         if damage in ("snapshot", "duplicate", "dangling", "wrong-owner"):
             with pytest.raises(
@@ -635,6 +626,24 @@ def test_shared_recovery_origin_guard(connection, damage):
                     question_kind="J2",
                     settings=Settings(),
                 )
+            with pytest.raises(
+                (MalformedSemanticPrerequisiteHistory, MalformedExecutionProvenance)
+            ):
+                admit_semantic_execution(
+                    c,
+                    evaluation_id=str(uuid4()),
+                    evaluation_run_id="invalid-origin-j2",
+                    target=recovery.after.anchor,
+                    question_kind="J2",
+                    settings=Settings(),
+                    admitted_at=NOW + timedelta(seconds=40),
+                )
+            if damage == "wrong-owner":
+                with corruption(c):
+                    c.execute(
+                        "UPDATE claim_events SET evaluation_id=? WHERE event_id=?",
+                        (retry.evaluation_id, recovery.command.operation_id),
+                    )
         else:
             active = read_active_revision_context(
                 c,
@@ -648,6 +657,17 @@ def test_shared_recovery_origin_guard(connection, damage):
                 assert active.context is None
                 assert prerequisites.outcome is not PrerequisiteOutcome.ELIGIBLE
                 assert prerequisites.context is None
+                denied = admit_semantic_execution(
+                    c,
+                    evaluation_id=str(uuid4()),
+                    evaluation_run_id="unproven-origin-j2",
+                    target=recovery.after.anchor,
+                    question_kind="J2",
+                    settings=Settings(),
+                    admitted_at=NOW + timedelta(seconds=40),
+                )
+                assert denied.outcome is ExecutionAdmissionOutcome.BLOCKED
+                assert denied.assessment.context is None
             else:
                 assert active.context == recovery.context_after.context
                 assert prerequisites.outcome is PrerequisiteOutcome.ELIGIBLE
@@ -774,7 +794,10 @@ def test_pending_attempt_blocks_older_success_and_replay_stays_historical(connec
         ).replayed
 
 
-def test_recovery_source_cannot_depend_on_its_emitted_state(connection):
+@pytest.mark.parametrize("forward", [False, True])
+def test_recovery_source_cannot_depend_on_its_emitted_or_forward_state(
+    connection, forward
+):
     from expense_approval.semantic_execution import (
         decode_execution_admission,
         encode_execution_admission,
@@ -783,6 +806,27 @@ def test_recovery_source_cannot_depend_on_its_emitted_state(connection):
     c = connection
     _, retry, recovery = recovery_fixture(c)
     with write_transaction(c):
+        dependency = recovery.issued_context_event_id
+        if forward:
+            from test_revision_context import insert_context_event
+
+            from expense_approval.revision_context import RevisionContext
+
+            dependency = str(uuid4())
+            state = replace(
+                recovery.after,
+                anchor=replace(recovery.after.anchor, state_version=4),
+                reason_code="TECHNICAL_FAILURE",
+            )
+            context = RevisionContext(
+                state,
+                ContextMode.NO_EMPLOYEE_ACTION,
+                None,
+                None,
+                recovery.issued_context_event_id,
+                recovery.issued_context_event_id,
+            )
+            insert_context_event(c, dependency, context, from_status="HUMAN_REVIEW")
         raw = c.execute(
             "SELECT admission_json FROM semantic_execution_admissions WHERE evaluation_id=?",
             (retry.evaluation_id,),
@@ -796,7 +840,7 @@ def test_recovery_source_cannot_depend_on_its_emitted_state(connection):
                     sorted(
                         (
                             *admission.assessment.examined_context_event_ids,
-                            recovery.issued_context_event_id,
+                            dependency,
                         )
                     )
                 ),
@@ -818,8 +862,6 @@ def test_recovery_source_cannot_depend_on_its_emitted_state(connection):
 def test_two_historical_recoveries_decrease_and_do_not_reassess_current_finances(
     connection, monkeypatch
 ):
-    import test_j1_application as fixtures
-
     c = connection
     _, _, first = recovery_fixture(c)
     failed = captured(
@@ -828,46 +870,16 @@ def test_two_historical_recoveries_decrease_and_do_not_reassess_current_finances
         failure="TIMEOUT",
         admitted_at=NOW + timedelta(seconds=40),
     )
-    original_command = fixtures.command
-    monkeypatch.setattr(
-        fixtures,
-        "command",
-        lambda admission, **changes: original_command(
-            admission, occurred_at=NOW + timedelta(seconds=50), **changes
-        ),
-    )
     with write_transaction(c):
-        failure = lifecycle(
-            c,
-            failed,
-            None,
-            failure=app.J1ApplicationFailure("RECORDED_FAILURE", "TIMEOUT"),
-        )
-        save(c, failure)
-        c.execute(
-            "UPDATE claims SET reason_code='TECHNICAL_FAILURE',state_version=4 WHERE claim_id=?",
-            (first.command.target.claim_id,),
-        )
+        apply(c, failed, occurred_at=NOW + timedelta(seconds=50))
     retry = captured(
         c,
         existing_claim_id=first.command.target.claim_id,
         retry_evaluation_id=failed.evaluation_id,
         admitted_at=NOW + timedelta(seconds=55),
     )
-    monkeypatch.setattr(
-        fixtures,
-        "command",
-        lambda admission, **changes: original_command(
-            admission, occurred_at=NOW + timedelta(seconds=60), **changes
-        ),
-    )
     with write_transaction(c):
-        recovery = handoff(c, retry)
-        save(c, recovery)
-        c.execute(
-            "UPDATE claims SET reason_code='REVISION_ADMITTED_PENDING_EVALUATION',state_version=5 WHERE claim_id=?",
-            (first.command.target.claim_id,),
-        )
+        recovery = apply(c, retry, occurred_at=NOW + timedelta(seconds=60)).record
 
         def forbidden(*args, **kwargs):
             raise AssertionError("historical origin must not read current finances")
@@ -887,13 +899,13 @@ def test_two_historical_recoveries_decrease_and_do_not_reassess_current_finances
 @pytest.mark.parametrize(
     "label,reliable,expected",
     [
-        ("WELLNESS", True, "NO_APPLICATION_AUTHORITY"),
+        ("WELLNESS", True, "J1_MATCHING_COVERED_CATEGORY"),
         ("OTHER", True, "J1_OTHER"),
         ("OTHER", False, "J1_UNRELIABLE"),
         ("MIXED_ITEMS", True, "J1_MIXED_ITEMS"),
     ],
 )
-def test_named_retry_semantics_and_deferred_matching_recovery(
+def test_named_retry_semantics_and_matching_recovery(
     connection, label, reliable, expected
 ):
     c = connection
@@ -901,9 +913,12 @@ def test_named_retry_semantics_and_deferred_matching_recovery(
     with write_transaction(c):
         record = apply(c, retry).record
         assert record.reason == expected
-        if expected == "NO_APPLICATION_AUTHORITY":
-            assert record.outcome is app.ApplicationOutcome.BLOCKED
-            assert record.before == record.after
+        if expected == "J1_MATCHING_COVERED_CATEGORY":
+            assert record.outcome is app.ApplicationOutcome.HANDOFF
+            assert (
+                record.after.anchor.state_version
+                == record.before.anchor.state_version + 1
+            )
         else:
             assert record.outcome is app.ApplicationOutcome.APPLIED
         assert (
