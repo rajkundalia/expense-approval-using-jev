@@ -2169,6 +2169,116 @@ and Git whitespace checks apply to the test/documentation addition. Overlapping
 accepted test counts are not combined. No full pytest suite or archive hashing
 is part of this slice; this is not formal milestone closure.
 
+### Milestone 15 — Guarded J1 Outcome Application and Correction-Context Issuance
+
+Slices 1–3 are independently approved and committed through
+`4548836134242e06d91a2413206992e70d447a77`. This section documents the approved
+Phase A design, six-finding addendum and final C1/C2 clarifications. Slice 4
+documentation awaits independent review; formal milestone closure remains
+separately authorized. Earlier milestone sections retain their checkpoint meaning.
+
+**Application authority and interfaces.** `expense_approval.j1_application` exposes
+`apply_j1_outcome(connection, *, operation_id, evaluation_id, target, settings,
+occurred_at)` and `read_j1_application(connection, *, operation_id)`, with immutable
+records/results and closed receipt encode/decode helpers. Application independently
+corroborates supported admission/capture, source and current anchors, accepted
+evidence, context, identity and authoritative counters. It uses application-specific
+assessment, not renewed M13 execution eligibility, and invokes existing
+`recommend_j1()` for semantic routing. Semantic effects require effective thresholds
+equal to those saved at admission; supported technical referral does not.
+
+**Candidate arbitration.** At the exact claim/revision/evidence/status/state anchor,
+rank all J1 attempts by normalized `started_at` descending, then evaluation ID
+ascending. Completion time does not rank attempts. Pending, failed, legacy and
+unsupported attempts remain candidates: a newer unusable attempt blocks favorable
+fallback. An unchanged handoff does not freeze selection against later admissions.
+
+| Application outcome | Meaning |
+| --- | --- |
+| `APPLIED` | Guarded correction, referral or semantic restriction transition |
+| `HANDOFF` | Recorded matching-category continuation; fresh J2 assessment/admission still required |
+| `STALE` | Current anchor changed; audit only |
+| `SUPERSEDED` | Another same-anchor attempt was selected; audit only |
+| `BLOCKED` | Required application authority unavailable or unsatisfied; audit only |
+| `ALREADY_RECORDED` | Links the unique accepted application for this evaluation; no repeated effect |
+
+**Corrections, counters and retirement.** J1 item/category/component requests issue
+authoritative `OPEN_EMPLOYEE_ACTION` contexts and specific obligations consumed by
+production revision admission. Issuance creates no semantic question or J4 work.
+Only deterministic acceptance of a response increments its designated counter;
+invalid submissions preserve opportunities. Application preserves all four counters,
+accepted revision, evidence, identity, amounts and original submission metadata.
+State-changing effects advance state exactly once and preserve predecessor history.
+Reliable `OTHER` records `POLICY_RESTRICTION / J1_OTHER`, clears the question pointer
+and retires prior context authority through the receipt and new state version.
+It emits no successor context or revision-allowance `TERMINAL_RESTRICTION`; prior
+context, consumption and semantic-decision references remain historical.
+
+**Financial observations and ordering.** `SUPPORTED` retains an exact
+`WITHIN_ALLOWANCE`, `EXCEEDS_ALLOWANCE` or `UNCAPPED` assessment. Required
+`UNSUPPORTED` evidence blocks; an earlier terminated stage retains `NOT_ASSESSED`.
+Known malformed/contradictory facts raise the applicable integrity exception before
+unsupported classification where independently detectable; unexpected failures
+propagate. The narrow adapter validates potentially relevant consumption dates
+before period filtering and contributing monetary projections independently;
+uncapped assessment reads no consumption. A supported post-capture deficit does
+not replace any of the seven approved J1 branches: uncertain-item correction,
+category correction, reliable insufficient/mixed-item correction, exhausted-counter
+referral, reliable `OTHER` restriction, technical referral or matching handoff.
+Each consumes/reserves zero; later revision/J2 admission renews its own finances.
+
+**Technical referral and recovery.** Supported recorded failures and controlled
+interpretation errors issue `NO_EMPLOYEE_ACTION / TECHNICAL_FAILURE` contexts linked
+to the exact failed evaluation, preserving the prior semantic-decision reference.
+A successful matching named J1 retry can retain `HUMAN_REVIEW`, advance state once
+and establish `AWAITING_EVALUATION / REVISION_ADMITTED_PENDING_EVALUATION`. Matching
+handoffs from initial or already-awaiting states leave state/context unchanged.
+Recovery creates no revision receipt, accepting event, response consumption,
+obligation or question. The shared C2 guard requires a unique corroborated recovery receipt,
+exact predecessor/context/source associations and successful named-retry provenance.
+Its receipt core is nonrecursive; historical source dependencies strictly decrease
+in state. Missing/unsupported origin cannot grant eligibility; known contradictory
+or wrong-owner linkage raises. Direct context, M13 prerequisite and M14 provenance
+readers reach this guard. Genuine revision-admitted context origins remain valid.
+
+**Atomic persistence, history and handoffs.** Both database interfaces require
+recognized schema v2, enforced foreign keys and standard text decoding. Writes
+require a caller-owned short `BEGIN IMMEDIATE`; historical reading requires an
+explicit consistent transaction (a deferred read transaction suffices).
+A savepoint joins the guarded claim update, optional context event and immutable
+`J1_OUTCOME_APPLICATION_RECORDED` receipt. Complete inventory checks enforce one
+accepted application per evaluation and reject duplicate transitions; this is
+serialized service enforcement, not a new SQL uniqueness constraint. Results are
+provisional until outer commit; rollback/commit failure invalidates them.
+
+Exact replay compares source, evaluation, effective thresholds and normalized aware
+timestamp under the operation ID, excluding credentials, before current-state
+checks. Conflicting reuse raises; reconsideration requires a new operation ID,
+including for historical Slice 2 blocked receipts. Later attempts or revisions do
+not rewrite committed history. `recorded_handoff_anchor` belongs only to historical
+`HANDOFF` records; `next_step_anchor` appears only on a newly recorded handoff and is
+absent on replay/history reads and duplicate outcomes. It asserts an anchor for
+fresh J2 prerequisites, never J2 eligibility, dispatch or durable permission.
+
+**Coverage and preserved boundaries.** Existing production coverage includes
+correction issuance → revision acceptance → fresh J1, and committed/reopened
+failure → referral → named retry → recovery → context/history reads → fresh M13
+J2 assessment → M14 admission, with genuine revision-receipt replay. It also covers
+C1/C2 negative cases, multiple recoveries, stale/competing attempts, serialization,
+savepoint rollback, transaction abort and outer commit failure. The accepted Slice 3
+checkpoint passed 304 focused tests and repository-wide Ruff lint/format across
+82 files. Slice 4 reuses that evidence without rerunning pytest/Ruff or combining
+overlapping checkpoints; no additional integration test is needed.
+
+Trusted local persistence proves neither provider authenticity, actual dispatch,
+wire bytes nor exactly-once remote execution. Employee statements remain unverified.
+Provider integration, dispatch/automatic-retry orchestration, J2 outcome application,
+semantic-purpose question issuance, inability-report execution, final financial
+processing/consumption, J3/J4 runtime and API/UI remain deferred. `PROCESSABLE`
+continues to mean eligible for processing, never paid. This slice changes only
+README content and runs Git whitespace checks; archive hashing remains reserved
+for separately authorized formal closure.
+
 ### Repository inspection and authoritative design
 
 The authoritative working specification is present at
