@@ -342,6 +342,12 @@ def _admission_details(connection, admission, checks):
         )
         if event is None or event["claim_id"] != target.claim_id:
             raise ValueError("Examined execution history association is missing.")
+        if identifier in a.examined_context_event_ids:
+            from expense_approval._application_origin import check_context_dependency
+
+            check_context_dependency(
+                connection, event, _object(event["details_json"]).get("context_after")
+            )
     if a.context is not None:
         event = _one(
             connection,

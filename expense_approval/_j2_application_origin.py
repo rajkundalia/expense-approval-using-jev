@@ -15,6 +15,48 @@ from expense_approval.revision_context import (
 from expense_approval.semantic_requests import UnsupportedClaimEvidence
 
 
+def require_named_retry(connection, admission, context) -> bool:
+    """Corroborate the exact admitted retry and affirmative technical predecessor.
+
+    The caller obtains supported M14 provenance and proven context history first.
+    These flat comparisons add no current selection or execution permission.
+    """
+    from expense_approval import j2_application as app
+
+    before = context.context
+    a = admission.assessment
+    if before.state.reason_code != "TECHNICAL_FAILURE" or a.retry is None:
+        return False
+    event = _one(
+        connection, "SELECT * FROM claim_events WHERE event_id=?", (context.event_id,)
+    )
+    stored = _one(
+        connection,
+        "SELECT * FROM semantic_execution_admissions WHERE evaluation_id=?",
+        (admission.evaluation_id,),
+    )
+    if (
+        before.mode is not ContextMode.NO_EMPLOYEE_ACTION
+        or before.state.anchor.status != "HUMAN_REVIEW"
+        or a.question_kind != "J2"
+        or a.target_anchor != before.state.anchor
+        or a.context is None
+        or a.context.event_id != context.event_id
+        or a.context.context != before
+        or a.retry_evaluation_id != a.retry.evaluation_id
+        or event is None
+        or event["event_kind"] != CONTEXT_ESTABLISHED
+        or event["claim_id"] != before.state.anchor.claim_id
+        or event["evaluation_id"] != a.retry.evaluation_id
+        or stored is None
+        or stored["retry_evaluation_id"] != a.retry.evaluation_id
+    ):
+        raise app.MalformedJ2ApplicationHistory(
+            "J2 recovery contradicts its exact admitted retry or predecessor."
+        )
+    return True
+
+
 def _claimed_context(
     connection: sqlite3.Connection,
     event_id: str,
@@ -98,7 +140,8 @@ def _verify_origin(connection: sqlite3.Connection, event_id: str) -> None:
             )
         record = issuers[0]
         if (
-            record.outcome is not app.ApplicationOutcome.APPLIED
+            record.outcome
+            not in (app.ApplicationOutcome.APPLIED, app.ApplicationOutcome.HANDOFF)
             or record.context_after.context != context
             or record.command.evaluation_id != event["evaluation_id"]
             or record.after != context.state
@@ -107,9 +150,12 @@ def _verify_origin(connection: sqlite3.Connection, event_id: str) -> None:
             raise app.MalformedJ2ApplicationHistory(
                 "J2 issuer contradicts emitted context."
             )
-        if context.mode is ContextMode.AWAITING_EVALUATION:
-            raise UnsupportedClaimEvidence(
-                "Slice 1 does not establish J2 recovery contexts."
+        if context.mode is ContextMode.AWAITING_EVALUATION and (
+            record.outcome is not app.ApplicationOutcome.HANDOFF
+            or record.before == record.after
+        ):
+            raise app.MalformedJ2ApplicationHistory(
+                "Awaiting J2 origin requires a state-only recovery handoff."
             )
         # Core has already checked flat after-artifacts. Only earlier authority is
         # followed here, under the frame shared with M14 and J1 origin proofs.
@@ -137,7 +183,7 @@ def _verify_origin(connection: sqlite3.Connection, event_id: str) -> None:
 
 def verify_recognized_origin(
     connection: sqlite3.Connection, event, context: RevisionContext
-) -> None:
+) -> bool:
     """Independent signals require proof, even when the issuer cannot decode."""
     source = (
         _one(
@@ -221,6 +267,7 @@ def verify_recognized_origin(
             origins.add(obligation.origin_event_id)
     for event_id in sorted(origins):
         _verify_origin(connection, event_id)
+    return event["event_id"] in origins
 
 
 def require_semantic_lineage(

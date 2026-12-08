@@ -172,6 +172,34 @@ def _effects(
             outcome=app.ApplicationOutcome.HANDOFF,
             recorded_handoff_anchor=before.anchor,
         )
+        if (
+            observation.context
+            and observation.context.mode is ContextMode.NO_EMPLOYEE_ACTION
+        ):
+            context_id = str(uuid4())
+            after = replace(
+                before,
+                anchor=replace(
+                    before.anchor, state_version=before.anchor.state_version + 1
+                ),
+                reason_code="REVISION_ADMITTED_PENDING_EVALUATION",
+            )
+            context = RevisionContext(
+                after,
+                ContextMode.AWAITING_EVALUATION,
+                None,
+                None,
+                observation.event_id,
+                context_id,
+            )
+            values.update(
+                after=after,
+                recorded_handoff_anchor=after.anchor,
+                issued_context_event_id=context_id,
+                context_after=app.ContextObservation(
+                    app.ObservationSupport.SUPPORTED, context_id, context
+                ),
+            )
     else:
         terminal = reason is PolicyReason.J2_UNRELATED
         clarification = (

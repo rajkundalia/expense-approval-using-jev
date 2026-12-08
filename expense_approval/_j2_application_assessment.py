@@ -81,12 +81,18 @@ def _assess(
         elif context and context.context.mode is ContextMode.OPEN_EMPLOYEE_ACTION:
             blocker = app.ApplicationBlocker.EMPLOYEE_RESPONSE_REQUIRED
         elif command.target.status not in (None, "NEED_INFO", "HUMAN_REVIEW") or (
-            context and context.context.mode is not ContextMode.AWAITING_EVALUATION
+            context
+            and context.context.mode
+            not in (ContextMode.AWAITING_EVALUATION, ContextMode.NO_EMPLOYEE_ACTION)
         ):
-            # Slice 1 intentionally does not apply from technical-only contexts.
             blocker = app.ApplicationBlocker.NO_APPLICATION_AUTHORITY
         elif owner is not None:
             blocker = app.ApplicationBlocker.IDENTITY_BLOCKED
+        elif context and context.context.mode is ContextMode.NO_EMPLOYEE_ACTION:
+            from expense_approval._j2_application_origin import require_named_retry
+
+            if not require_named_retry(connection, execution.admission, context):
+                blocker = app.ApplicationBlocker.NO_APPLICATION_AUTHORITY
     if blocker is None:
         from expense_approval._j2_application_origin import require_semantic_lineage
         from expense_approval.semantic_requests import UnsupportedClaimEvidence

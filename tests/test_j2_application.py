@@ -212,7 +212,7 @@ def test_complete_two_response_loop(connection, last):
         "REMOTE_OUTCOME_UNKNOWN",
     ],
 )
-def test_technical_referral_and_slice1_recovery_block(connection, failure):
+def test_technical_referral_and_named_recovery(connection, failure):
     source = captured(connection, failure=failure)
     settings = Settings(jev_min_confidence=0.8)
     with write_transaction(connection):
@@ -234,9 +234,17 @@ def test_technical_referral_and_slice1_recovery_block(connection, failure):
     )
     with write_transaction(connection):
         result = apply(connection, retry)
-        assert result.record.outcome is app.ApplicationOutcome.BLOCKED
-        assert result.record.reason == "NO_APPLICATION_AUTHORITY"
-        assert result.record.issued_context_event_id is None
+        assert result.record.outcome is app.ApplicationOutcome.HANDOFF
+        assert result.record.reason == "J2_SUPPORTED"
+        assert (
+            result.record.context_after.context.mode is ContextMode.AWAITING_EVALUATION
+        )
+        assert (
+            app.read_j2_application(
+                connection, operation_id=result.record.command.operation_id
+            )
+            == result.record
+        )
 
 
 def test_impossible_record_and_result_combinations(connection):

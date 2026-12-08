@@ -903,11 +903,12 @@ def _verify_context_record(
             check(_unsupported_context)
     from expense_approval._j2_application_origin import verify_recognized_origin
 
-    check(verify_recognized_origin, connection, event, context)
+    j2_origin_proven = check(verify_recognized_origin, connection, event, context)
     if (
         event["event_kind"] == CONTEXT_ESTABLISHED
         and context.mode is ContextMode.AWAITING_EVALUATION
         and context.state.reason_code == PENDING_EVALUATION_REASON
+        and not j2_origin_proven
     ):
         from expense_approval._application_origin import (
             verify_recovery_origin as _verify_recovery_origin,

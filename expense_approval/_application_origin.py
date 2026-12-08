@@ -90,10 +90,9 @@ def execution_frame(
 
 
 def verify_recovery_origin(connection: sqlite3.Connection, event, context) -> None:
-    """Keep J1 proofs; Slice 1 deliberately grants no J2 recovery origin."""
+    """Dispatch historical recovery proof without granting current authority."""
     from expense_approval._j1_application_origin import _verify_recovery_origin
     from expense_approval.initial_admission import _one
-    from expense_approval.semantic_requests import UnsupportedClaimEvidence
 
     source = _one(
         connection,
@@ -101,8 +100,8 @@ def verify_recovery_origin(connection: sqlite3.Connection, event, context) -> No
         (event["evaluation_id"],),
     )
     if source is not None and source[0] == "J2":
-        # J2 issuers are still inspected for contradictions by the mandatory hook.
-        raise UnsupportedClaimEvidence(
-            "J2 awaiting-recovery origins are unavailable in Slice 1."
-        )
+        from expense_approval._j2_application_origin import _verify_origin
+
+        _verify_origin(connection, event["event_id"])
+        return
     _verify_recovery_origin(connection, event, context)

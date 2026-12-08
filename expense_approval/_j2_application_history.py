@@ -23,6 +23,7 @@ from expense_approval.revision_admission import RevisionState, _operation_id
 from expense_approval.revision_context import (
     _CONTEXT_EVENTS,
     CONTEXT_ESTABLISHED,
+    ContextMode,
     parse_revision_context,
 )
 from expense_approval.revision_context import (
@@ -408,8 +409,8 @@ def _corroborate_receipt_core(
 ) -> None:
     """Nonrecursive row/value linkage only; never call a full history reader.
 
-    Recovery origin enforcement in Slice 2 must add bounded source/ancestor
-    corroboration. This core is not independently sufficient origin authority.
+    Bounded source/ancestor corroboration is separate. This core is not
+    independently sufficient origin authority.
     """
     command = record.command
     unsupported = False
@@ -1016,6 +1017,33 @@ def _corroborate_source_history(
 ) -> None:
     """Original source dependencies only; safe beneath an emitted-context bound."""
     unsupported = False
+    accepted = record.outcome in _ACCEPTED
+    technical = (
+        accepted
+        and record.context_before.context is not None
+        and record.context_before.context.mode is ContextMode.NO_EMPLOYEE_ACTION
+    )
+    if technical:
+        # Raw links remain independently enforceable with opaque admission JSON.
+        stored = _one(
+            connection,
+            "SELECT * FROM semantic_execution_admissions WHERE evaluation_id=?",
+            (record.command.evaluation_id,),
+        )
+        predecessor = _one(
+            connection,
+            "SELECT * FROM claim_events WHERE event_id=?",
+            (record.context_before.event_id,),
+        )
+        if (
+            stored is None
+            or predecessor is None
+            or stored["retry_evaluation_id"] is None
+            or stored["retry_evaluation_id"] != predecessor["evaluation_id"]
+        ):
+            raise app.MalformedJ2ApplicationHistory(
+                "Accepted J2 recovery lacks its exact named failed witness."
+            )
     execution = read_execution_provenance(
         connection, evaluation_id=record.command.evaluation_id
     )
@@ -1047,7 +1075,6 @@ def _corroborate_source_history(
             raise app.MalformedJ2ApplicationHistory(
                 "Threshold-change blocker contradicts immutable thresholds."
             )
-    accepted = record.outcome in _ACCEPTED
     if accepted:
         if execution.status is Status.UNSUPPORTED:
             unsupported = True
@@ -1058,6 +1085,15 @@ def _corroborate_source_history(
         else:
             admission, capture = execution.admission, execution.capture
             a = admission.assessment
+            if technical:
+                from expense_approval._j2_application_origin import require_named_retry
+
+                if not require_named_retry(
+                    connection, admission, record.context_before
+                ):
+                    raise app.MalformedJ2ApplicationHistory(
+                        "Accepted J2 application has no named technical recovery."
+                    )
             before = (
                 a.context.context.state
                 if a.context

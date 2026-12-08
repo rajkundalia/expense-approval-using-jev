@@ -515,9 +515,14 @@ class J2ApplicationRecord:
         if (
             before_context is not None
             and before_context.mode is not ContextMode.AWAITING_EVALUATION
+            and not (
+                before_context.mode is ContextMode.NO_EMPLOYEE_ACTION
+                and self.before.anchor.status == "HUMAN_REVIEW"
+                and self.before.reason_code == "TECHNICAL_FAILURE"
+            )
         ):
             raise ValueError(
-                "Slice 1 application requires initial or awaiting authority."
+                "Application requires initial, awaiting or technical-retry authority."
             )
         if self.recommendation is not None:
             _exact(self.recommendation, PolicyRecommendation)
@@ -576,9 +581,17 @@ class J2ApplicationRecord:
                         "Unchanged handoff requires initial or awaiting state."
                     )
             else:
-                raise ValueError(
-                    "Slice 1 handoff must preserve state; J2 recovery is unavailable."
-                )
+                if (
+                    before_context is None
+                    or before_context.mode is not ContextMode.NO_EMPLOYEE_ACTION
+                    or self.before.reason_code != "TECHNICAL_FAILURE"
+                    or self.before.anchor.status != "HUMAN_REVIEW"
+                    or self.after.anchor.status != "HUMAN_REVIEW"
+                    or self.after.reason_code != "REVISION_ADMITTED_PENDING_EVALUATION"
+                ):
+                    raise ValueError(
+                        "Recovery handoff requires exact technical review."
+                    )
         elif self.recorded_handoff_anchor is not None or (
             self.recommendation is not None
             and self.recommendation.action is PolicyAction.CONTINUE_TO_FINAL_CHECKS
@@ -862,7 +875,7 @@ def apply_j2_outcome(
     """Apply supported captured J2 in a caller-owned short BEGIN IMMEDIATE.
 
     Results are provisional until outer commit. Technical failures refer to
-    review; application from technical-only contexts remains explicitly blocked.
+    review; technical-only contexts require independently admitted named retries.
     A handoff records historical semantic support, never final-processing authority.
     """
     from expense_approval._j2_application_store import _apply
