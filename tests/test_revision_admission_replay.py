@@ -46,6 +46,22 @@ from expense_approval.revision_admission import (
 from expense_approval.revision_context import RequestReason
 
 
+@pytest.fixture(autouse=True)
+def trusted_legacy_origin_premise(monkeypatch):
+    """Keep legacy M11 receipt/replay fixtures independent of the M16 producer.
+
+    Historical legacy receipts must remain readable. Unmocked production origin
+    and fresh-admission rejection cases live in test_j2_application_authority.
+    """
+    from expense_approval import _j2_application_origin
+
+    monkeypatch.setattr(
+        _j2_application_origin,
+        "require_semantic_lineage",
+        lambda connection, context: None,
+    )
+
+
 @pytest.fixture
 def database(tmp_path):
     path = tmp_path / "replay.sqlite3"

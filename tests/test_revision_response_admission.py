@@ -53,6 +53,23 @@ REASONS = tuple(RequestReason)
 COUNTED_ACTIONS = tuple(ACTION_COUNTER)
 
 
+@pytest.fixture(autouse=True)
+def trusted_legacy_origin_premise(monkeypatch):
+    """Isolate M11 mechanics using pre-M16 future-producer fixtures.
+
+    These SQL fixtures never established J2 application provenance. M16's
+    production origin requirement is exercised without this premise in the
+    test_j2_application modules, including legacy-origin rejection.
+    """
+    from expense_approval import _j2_application_origin
+
+    monkeypatch.setattr(
+        _j2_application_origin,
+        "require_semantic_lineage",
+        lambda connection, context: None,
+    )
+
+
 @pytest.fixture
 def connection(tmp_path):
     path = tmp_path / "response-admission.sqlite3"

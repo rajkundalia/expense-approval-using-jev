@@ -23,8 +23,10 @@ from expense_approval.revision_admission import RevisionState, _operation_id
 from expense_approval.revision_context import (
     _CONTEXT_EVENTS,
     CONTEXT_ESTABLISHED,
-    _event_context,
     parse_revision_context,
+)
+from expense_approval.revision_context import (
+    _event_context_flat as _event_context,
 )
 from expense_approval.semantic_execution import ExecutionProvenanceStatus as Status
 from expense_approval.semantic_execution import read_execution_provenance

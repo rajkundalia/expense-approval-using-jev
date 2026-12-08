@@ -43,6 +43,18 @@ from expense_approval.semantic_responses import (
 from expense_approval.settings import Settings
 
 
+@pytest.fixture(autouse=True)
+def trusted_legacy_origin_premise(monkeypatch):
+    """Build pre-M16 semantic admission fixtures; actual J2-origin tests are separate."""
+    from expense_approval import _j2_application_origin
+
+    monkeypatch.setattr(
+        _j2_application_origin,
+        "require_semantic_lineage",
+        lambda connection, context: None,
+    )
+
+
 @pytest.fixture
 def path(tmp_path):
     path = tmp_path / "execution.sqlite3"

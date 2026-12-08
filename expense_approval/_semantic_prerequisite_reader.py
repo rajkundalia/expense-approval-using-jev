@@ -241,7 +241,31 @@ def _context_history(connection, event_id):
         details = _json_object(candidate["details_json"])
         if "context_after" not in details:
             raise ValueError("Missing required context envelope.")
-        _supported_context(details["context_after"])
+        envelope = details["context_after"]
+        target_envelope = _json_object(event["details_json"]).get("context_after", {})
+        target_coordinates = (
+            target_envelope.get("anchor") if type(target_envelope) is dict else None
+        )
+        candidate_coordinates = (
+            envelope.get("anchor") if type(envelope) is dict else None
+        )
+        target_version = (
+            target_coordinates.get("state_version")
+            if type(target_coordinates) is dict
+            else None
+        )
+        candidate_version = (
+            candidate_coordinates.get("state_version")
+            if type(candidate_coordinates) is dict
+            else None
+        )
+        if (
+            type(target_version) is int
+            and type(candidate_version) is int
+            and candidate_version > target_version
+        ):
+            continue
+        _supported_context(envelope)
     return contexts._verify_history(connection, event_id, read_fields=_context_fields)
 
 

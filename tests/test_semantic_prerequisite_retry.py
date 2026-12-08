@@ -364,7 +364,16 @@ def test_failure_state_transition_requires_authoritative_evaluation_link(
         context = failure_context(connection, material, identifier, linked=linked)
         before = snapshot(connection)
         facts = check(connection, material, identifier)
-        assert facts.reason is (None if linked else Reason.RETRY_CONTEXT_UNPROVEN)
+        # A bare linked J2 fixture no longer establishes application-origin
+        # authority; the original J1 linkage contract is unchanged.
+        expected = (
+            Reason.CONTEXT_UNPROVEN
+            if linked and kind == "J2"
+            else None
+            if linked
+            else Reason.RETRY_CONTEXT_UNPROVEN
+        )
+        assert facts.reason is expected
         assert facts.retry.source_anchor == material.anchor
         assert facts.snapshot.current.anchor == context.state.anchor
         assert snapshot(connection) == before
@@ -619,9 +628,7 @@ def test_other_valid_technical_failure_link_is_unproven_for_named_retry(
         before = snapshot(connection)
         facts = check(connection, material, identifier)
         assert facts.reason is (
-            Reason.CONTEXT_FORMAT_UNSUPPORTED
-            if opaque
-            else Reason.RETRY_CONTEXT_UNPROVEN
+            Reason.CONTEXT_FORMAT_UNSUPPORTED if opaque else Reason.CONTEXT_UNPROVEN
         )
         assert facts.retry.evaluation_id == identifier
         assert snapshot(connection) == before
@@ -861,8 +868,12 @@ def test_correction_available_association_is_not_a_failure_transition(
             )
         before = snapshot(connection)
         facts = check(connection, material, identifier)
-        assert facts.snapshot.context.context.mode is ContextMode.NO_EMPLOYEE_ACTION
-        assert facts.reason is Reason.RETRY_CONTEXT_UNPROVEN
+        if kind == "J2":
+            assert facts.snapshot.context is None
+            assert facts.reason is Reason.CONTEXT_UNPROVEN
+        else:
+            assert facts.snapshot.context.context.mode is ContextMode.NO_EMPLOYEE_ACTION
+            assert facts.reason is Reason.RETRY_CONTEXT_UNPROVEN
         assert facts.allowance is None
         assert snapshot(connection) == before
 

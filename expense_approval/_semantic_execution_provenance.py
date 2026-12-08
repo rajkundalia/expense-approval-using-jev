@@ -70,6 +70,11 @@ def _context_event(connection, event_id, checks):
     event = _one(connection, "SELECT * FROM claim_events WHERE event_id=?", (event_id,))
     if event is None or event["event_kind"] not in contexts._CONTEXT_EVENTS:
         raise ValueError("Missing required context event.")
+    from expense_approval._application_origin import check_context_dependency
+
+    check_context_dependency(
+        connection, event, _object(event["details_json"]).get("context_after")
+    )
     value = checks(
         prerequisites._supported_context,
         _object(event["details_json"]).get("context_after"),
@@ -129,6 +134,9 @@ def _historical_context(connection, event_id, checks):
         if event is None or event["event_kind"] not in contexts._CONTEXT_EVENTS:
             raise ValueError("Missing historical context association.")
         envelope = _object(event["details_json"]).get("context_after")
+        from expense_approval._application_origin import check_context_dependency
+
+        check_context_dependency(connection, event, envelope)
         context = checks(prerequisites._supported_context, envelope)
         if context is None:
             return None
@@ -458,6 +466,13 @@ def _read_execution(connection, *, evaluation_id):
 
 
 def _read_record(connection, evaluation_id, version, seen):
+    from expense_approval._application_origin import execution_frame
+
+    with execution_frame(connection, evaluation_id):
+        return _read_record_bounded(connection, evaluation_id, version, seen)
+
+
+def _read_record_bounded(connection, evaluation_id, version, seen):
     if evaluation_id in seen:
         raise ValueError("Cyclic execution dependencies.")
     seen = seen | {evaluation_id}
@@ -468,6 +483,9 @@ def _read_record(connection, evaluation_id, version, seen):
         if len(seen) == 1:
             raise LookupError("Evaluation does not exist.")
         raise ValueError("Missing required execution dependency.")
+    from expense_approval._application_origin import check_execution_dependency
+
+    check_execution_dependency(connection, evaluation)
     _validate_stored_evaluation(evaluation)
     if version == 1:
         return ExecutionProvenanceLookup(evaluation_id, Status.ABSENT)

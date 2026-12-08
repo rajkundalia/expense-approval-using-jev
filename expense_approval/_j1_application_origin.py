@@ -1,7 +1,5 @@
 """Shared historical recovery origin proof, without emitted-context recursion."""
 
-from contextvars import ContextVar
-
 from expense_approval import _j1_application_history as history
 from expense_approval import j1_application as app
 from expense_approval.decision_policy import DecisionContext, PolicyAction, recommend_j1
@@ -19,8 +17,6 @@ from expense_approval.semantic_responses import (
     ResponseInterpretationError,
 )
 
-_BOUNDS = ContextVar("j1_recovery_origin_bounds", default=())
-
 
 def _fail(message):
     raise app.MalformedJ1ApplicationHistory(message)
@@ -32,20 +28,10 @@ def _verify_recovery_origin(connection, event, context):
     No full application-history reader, current selection or financial reads.
     Nested source context proofs must strictly decrease the state bound.
     """
-    bound = context.state.anchor
-    stack = _BOUNDS.get()
-    if any(
-        key == (id(connection), bound.claim_id) and bound.state_version >= version
-        for key, version in stack
-    ):
-        _fail("Recovery dependency is cyclic, same-state or forward.")
-    token = _BOUNDS.set(
-        (*stack, ((id(connection), bound.claim_id), bound.state_version))
-    )
-    try:
+    from expense_approval._application_origin import origin_frame
+
+    with origin_frame(connection, event, context):
         _prove(connection, event, context)
-    finally:
-        _BOUNDS.reset(token)
 
 
 def _prove(connection, event, context):

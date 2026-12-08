@@ -321,6 +321,14 @@ def _assess_eligibility(
         and snapshot.context is None
     ):
         return facts(PrerequisiteReason.RETRY_CONTEXT_UNPROVEN)
+    if snapshot.context is not None:
+        from expense_approval._j2_application_origin import require_semantic_lineage
+        from expense_approval.semantic_requests import UnsupportedClaimEvidence
+
+        try:
+            require_semantic_lineage(connection, snapshot.context.context)
+        except UnsupportedClaimEvidence:
+            return facts(PrerequisiteReason.CONTEXT_UNPROVEN)
     owner = _blocking_owner(connection, snapshot.current.identity, target.claim_id)
     if owner is not None:
         return facts(PrerequisiteReason.IDENTITY_BLOCKED, owner=owner)

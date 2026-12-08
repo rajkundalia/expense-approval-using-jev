@@ -37,6 +37,18 @@ from expense_approval.semantic_prerequisites import (
 from expense_approval.semantic_requests import _acquire_current_evidence
 
 
+@pytest.fixture(autouse=True)
+def trusted_legacy_origin_premise(monkeypatch):
+    """Legacy admission fixtures isolate fact-reader mechanics, not M16 issuance."""
+    from expense_approval import _j2_application_origin
+
+    monkeypatch.setattr(
+        _j2_application_origin,
+        "require_semantic_lineage",
+        lambda connection, context: None,
+    )
+
+
 @pytest.fixture
 def path(tmp_path):
     path = tmp_path / "prerequisites.sqlite3"

@@ -566,6 +566,15 @@ def _admit_captured(
     context, authoritative_id = lookup.context, lookup.event_id
     if lookup.reason_code is not None:
         return reject(RevisionOutcome.ACTION_NOT_ALLOWED, lookup.reason_code)
+    if action is RevisionAction.SEMANTIC_RESPONSE:
+        from expense_approval._j2_application_origin import require_semantic_lineage
+
+        try:
+            require_semantic_lineage(connection, context)
+        except UnsupportedClaimEvidence:
+            return reject(
+                RevisionOutcome.ACTION_NOT_ALLOWED, RevisionReason.CONTEXT_UNVERIFIABLE
+            )
     # Declared response matching and limits need no candidate values. Ordinary
     # field-based applicability still follows structural parsing below.
     if action is not RevisionAction.ORDINARY_CORRECTION:

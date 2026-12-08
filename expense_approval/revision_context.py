@@ -488,7 +488,7 @@ def _snapshot_fields(obligation: ResponseObligation) -> dict[str, str | Decimal]
     }
 
 
-def _event_context(
+def _event_context_flat(
     connection: sqlite3.Connection, event_id: str
 ) -> tuple[sqlite3.Row, RevisionContext]:
     event = _one(connection, "SELECT * FROM claim_events WHERE event_id=?", (event_id,))
@@ -515,6 +515,20 @@ def _event_context(
         raise ValueError("Admission context cannot create an evaluation association.")
     _accepted_revision(connection, anchor)
     return event, context
+
+
+def _event_context(connection, event_id):
+    from expense_approval._application_origin import check_context_dependency
+
+    event = _one(connection, "SELECT * FROM claim_events WHERE event_id=?", (event_id,))
+    if event is not None:
+        details = _json(event["details_json"])
+        check_context_dependency(
+            connection,
+            event,
+            details.get("context_after") if type(details) is dict else None,
+        )
+    return _event_context_flat(connection, event_id)
 
 
 def _direct_context_check(operation, *args, **kwargs):
@@ -887,12 +901,17 @@ def _verify_context_record(
             raise ValueError("Invalid semantic decision provenance.")
         if decided is None:
             check(_unsupported_context)
+    from expense_approval._j2_application_origin import verify_recognized_origin
+
+    check(verify_recognized_origin, connection, event, context)
     if (
         event["event_kind"] == CONTEXT_ESTABLISHED
         and context.mode is ContextMode.AWAITING_EVALUATION
         and context.state.reason_code == PENDING_EVALUATION_REASON
     ):
-        from expense_approval._j1_application_origin import _verify_recovery_origin
+        from expense_approval._application_origin import (
+            verify_recovery_origin as _verify_recovery_origin,
+        )
 
         check(_verify_recovery_origin, connection, event, context)
 
@@ -924,7 +943,19 @@ def _verify_history(
         ).fetchall()
     recognized: list[tuple[int, str]] = []
     for (recognized_id,) in event_ids:
-        _, context = _event_context(connection, recognized_id)
+        raw = _one(
+            connection, "SELECT * FROM claim_events WHERE event_id=?", (recognized_id,)
+        )
+        details = _json(raw["details_json"])
+        envelope = details.get("context_after") if type(details) is dict else None
+        coordinates = envelope.get("anchor") if type(envelope) is dict else None
+        if (
+            type(coordinates) is dict
+            and type(coordinates.get("state_version")) is int
+            and coordinates["state_version"] > anchor.state_version
+        ):
+            continue
+        _, context = _event_context_flat(connection, recognized_id)
         version = context.state.anchor.state_version
         if version <= anchor.state_version:
             recognized.append((version, recognized_id))
