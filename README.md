@@ -2279,6 +2279,179 @@ continues to mean eligible for processing, never paid. This slice changes only
 README content and runs Git whitespace checks; archive hashing remains reserved
 for separately authorized formal closure.
 
+### Milestone 16 — Guarded J2 Outcome Application and Semantic Clarification Loop
+
+Production Slices 1–2 are independently approved and committed through
+`6a8566c975e3a3ce07012afdc56e29c4fd98a4f6`. This section documents the implemented
+Phase A design, C1–C5 policies, binding clarifications and F1–F4 addendum. Slice 3
+documentation awaits independent review; formal milestone closure remains separate.
+Earlier milestone deferrals retain their historical checkpoint meaning; J2 outcome
+application, purpose-question issuance and named J2 recovery are now implemented.
+
+**Interfaces and application authority.** `expense_approval.j2_application` exposes
+`apply_j2_outcome(connection, *, operation_id, evaluation_id, target, settings,
+occurred_at)` and `read_j2_application(connection, *, operation_id)`, with immutable
+commands, assessments, records/results and closed `encode_j2_application()` /
+`decode_j2_application()` helpers. The receipt format is `j2-application-receipt`
+v1. Constructors and strict decoding reject impossible outcome/field combinations;
+decoding alone establishes no database authority. `APPLIED` and `HANDOFF` are
+accepted applications. `STALE`, `SUPERSEDED`, `BLOCKED` and `ALREADY_RECORDED` are
+audit-only: unchanged state/context, no new artifacts or fresh handoff information.
+
+Application corroborates original supported J2 admission and non-stale guarded
+capture, accepted evidence/admission, original-submission-based validity, current
+exact anchor, identity ownership, authoritative counters and context. Ordinary
+application requires initial pre-context or proven awaiting authority; an open
+employee obligation blocks it. A technical-only context requires an independently
+admitted named J2 retry with its exact failed witness and predecessor corroborated.
+Application assessment is distinct from renewed M13 execution eligibility.
+
+**Exact-anchor arbitration and selected J1.** Enumerate all J2 attempts at
+`(claim_id, revision_id, evidence_version, expected_status, expected_state_version)`.
+Rank normalized UTC `started_at` descending, then exact evaluation ID ascending.
+Completion, favorability and retry ancestry give no priority. Pending, failed,
+legacy, unsupported and unusable candidates remain: select first, then assess;
+never fall back to a favorable older attempt. A nonselected request is `SUPERSEDED`.
+A selected unusable attempt is `BLOCKED`; a changed current anchor is `STALE`.
+
+M14 provenance must corroborate J2's originally selected J1 admission/capture and
+saved applicability interval; no J1 application receipt is required. Semantic
+application additionally requires effective thresholds equal to J2 admission's,
+renews M12 J1 resolution under those thresholds and requires the original J1 ID
+still selected and satisfying the J2 prerequisite. Never substitute a newer
+favorable J1. The original J1 capture's thresholds need not equal J2's. Technical
+referral requires saved J1 provenance but skips renewed current J1 eligibility and
+semantic-threshold equality. Existing `recommend_j2()` supplies semantic routing
+using actual counters. Unknown required provenance/interpretation revisions block;
+known contradictions raise before unsupported returns where independently detectable.
+Unexpected dependency failures propagate instead of becoming technical referrals.
+
+**J2 financial observations and ordering.** Every newly accepted semantic or
+technical application, including recovery, requires a supported current financial
+observation. Exact `WITHIN_ALLOWANCE`, `UNCAPPED` and `EXCEEDS_ALLOWANCE` observations
+retain their corresponding semantic/technical route: a supported post-capture
+deficit does not replace clarification, restriction, referral or handoff. No branch
+consumes or reserves allowance. Required unsupported finance blocks without
+fabricated totals; malformed/contradictory evidence raises. Earlier termination
+retains `NOT_ASSESSED`; uncapped application reads no consumption. Revision/retry
+admission continues to renew finances independently and can block or restrict.
+
+**Deterministic questions and response accounting.** Catalog revision
+`j2-purpose-clarification-v1` selects these exact texts directly by accepted category:
+
+| Category | Question |
+| --- | --- |
+| `WELLNESS` | Please explain how this purchase supports your personal fitness or wellbeing. |
+| `SMARTPHONE` | Please explain who will use this smartphone handset and its intended use. |
+| `BROADBAND` | Please explain what internet service this charge covers and where it is used. |
+| `MOBILE_BILL` | Please explain what cellular service this charge covers and whether the claimed charge includes any separately charged extras. |
+| `BUSINESS_HOTEL` | Please explain the business purpose of your overnight stay and why the stay was necessary. |
+| `BUSINESS_TRANSPORT` | Please explain the business purpose of your journey and why the travel was necessary. |
+
+Clarification atomically issues distinct question, obligation and context identities
+bound to exact accepted evidence, category, item/justification snapshot, catalog
+revision and text. It uses the existing `semantic-question` v1 envelope and
+`SEMANTIC_RESPONSE / SEMANTIC_CLARIFICATION` obligation. Issuance counts nothing.
+M11 alone accepts and counts a deterministically valid response once, consuming
+that exact obligation. Invalid submissions preserve the question/opportunity;
+allowance-failed revisions do not count. Ordinary corrections and technical retries
+do not consume semantic responses or reset any counter. An accepted unresolved
+response below the limit issues new question/obligation IDs even for identical text.
+Unresolved after two accepted responses refers without a third question; a resolved
+second response follows its resolved route. Earlier question/evidence revisions and
+consumption remain historical, with ordinary edit/supersession protections intact.
+
+**Lifecycle effects and named recovery.** The following routes apply after their
+required authority and financial gates:
+
+| Selected supported outcome | Claim/context effect |
+| --- | --- |
+| `UNCLEAR` or unreliable, responses <2 | `NEED_INFO / SEMANTIC_CLARIFICATION`; new `OPEN_EMPLOYEE_ACTION`, question and obligation |
+| Unresolved, responses =2 | `HUMAN_REVIEW / J2_SEMANTIC_LIMIT_REACHED`; new `NO_EMPLOYEE_ACTION`, no question |
+| Reliable `INCONSISTENT` | `HUMAN_REVIEW / J2_INCONSISTENT`; new `NO_EMPLOYEE_ACTION` |
+| Reliable `UNRELATED` | `POLICY_RESTRICTION / J2_UNRELATED`; clear question, retire prior context, no successor |
+| Supported technical failure | `HUMAN_REVIEW / TECHNICAL_FAILURE`; new `NO_EMPLOYEE_ACTION` linked to the exact failed J2 |
+| Normal reliable `SUPPORTED` | Receipt-only `HANDOFF`; preserve exact initial/awaiting state, reason and context, including existing consumption |
+| Reliable `SUPPORTED` named retry from technical context | `HANDOFF`; retain `HUMAN_REVIEW`, advance state once, establish `AWAITING_EVALUATION / REVISION_ADMITTED_PENDING_EVALUATION` with exact technical predecessor |
+
+Other successful named retries take their corresponding semantic rows; another
+supported failure produces another exact technical referral. Supported recorded
+failure codes and controlled interpretation errors qualify. Every state-changing
+application advances state exactly once; all preserve accepted revision, evidence,
+identity, money, original submission and all four counters. SUPPORTED recovery
+invents no revision acceptance, admission receipt, response consumption, obligation
+or question. Semantic context issuance references its own semantic decision;
+technical referral preserves the prior one. Semantic restriction uses receipt-based
+retirement, never revision-allowance `TERMINAL_RESTRICTION`.
+
+**Mandatory origin and historical dependencies.** Independent J2 evaluation links,
+receipt claims to context/question/obligation identities, catalog metadata and
+carried/consumed lineage require J2 origin proof. Fresh M11 semantic acceptance and
+new J2 application require proven semantic lineage even if recognition metadata is
+removed. Missing/unsupported required issuers cannot fall back to generic legacy
+authority; known wrong-owner links, mismatched artifacts or duplicate issuers raise.
+Generic legacy history remains descriptive without granting fresh M16 authority.
+
+Origin proof corroborates the unique accepted issuer, exact emitted artifacts,
+predecessor and original M14 source through nonrecursive receipt-core checks.
+One task-local boundary spans J1/J2 origin adapters and nested provenance readers:
+recursive context/execution dependencies must remain strictly before the emitted
+state. Flat subject comparisons do not recursively validate that subject.
+Same-context reentry, same-state/forward dependencies and mixed cycles fail;
+frames clean up on exceptions. Existing J1 recovery remains supported. These
+proofs establish historical legitimacy only, with no current candidate reselection,
+current financial assessment or execution/final-processing authority.
+
+**Persistence, uniqueness and durable replay.** Schema v2 and existing wire
+envelopes remain unchanged. Interfaces require enforced foreign keys and standard
+text decoding; writes use a caller-owned short `BEGIN IMMEDIATE`, reads an explicit
+consistent transaction. An active-transaction check cannot prove its start mode.
+A savepoint joins question insertion, guarded claim update, optional context and
+immutable `J2_OUTCOME_APPLICATION_RECORDED` receipt (event ID = operation ID).
+Results remain provisional until outer commit; rollback/commit failure invalidates
+them. Serialized inventory checks enforce one accepted application per evaluation
+across operation IDs, including state-preserving handoffs, and reject duplicate
+acceptance/issuance without a new SQL uniqueness constraint.
+
+Exact normalized operation replay corroborates history before current-state checks;
+command identity includes thresholds/time and excludes credentials. Conflicting
+reuse raises; a new operation for an already accepted evaluation returns
+`ALREADY_RECORDED` with its exact canonical link and no repeated effects. Blocked
+receipts remain blocked on replay; reconsideration needs a new operation ID.
+An unchanged handoff does not close its anchor against later evaluations.
+Historical readers corroborate saved candidate identities, creation facts and
+already-observed completions, allowing saved pending attempts to finish later.
+Inventory completeness is a serialized trusted-service observation; schema v2
+does not reconstruct insertion order from supplied timestamps, UUIDs or rowids.
+Later/backdated admissions neither rewrite receipts nor cause historical reselection.
+
+**Handoff currency and preserved deferrals.** `recorded_handoff_anchor` belongs
+only to `HANDOFF`; `next_step_anchor` appears only on its fresh return, never on
+replay/history or duplicate outcomes. Neither establishes current currency: a later
+blocking J2 at unchanged coordinates can invalidate present applicability while
+the earlier receipt remains historically valid. Final processing remains deferred;
+its required independent checks include current candidate authority, selected J1,
+effective thresholds and finances, including any recovery bridge. Permitted edits
+or cancellation change coordinates; fresh execution always requires new M13/M14
+admission. M16 supplies no final assessor/executor, `PROCESSABLE`, reservation,
+consumption, dispatch or renewed execution authority.
+
+Existing production integration coverage spans clarification → M11 response
+acceptance → fresh J2 → routing, second-response resolution/exhaustion, repeated
+technical failures, named recovery, mixed J1/J2 ancestry and committed/reopened
+history. Adversarial checks cover origin loss/collisions, dependency bounds,
+uniqueness, serialization, stale selection, handoff currency and transaction failure.
+Slice 3 found no concrete remaining integration gap and adds no redundant test.
+Accepted Slice 1/2 pytest and Ruff checkpoints are reused without reruns or adding
+overlapping totals; this README-only slice runs Git whitespace checks.
+
+Provider integration, dispatch/automatic orchestration, automatic retry/recovery,
+final financial processing/consumption, J3/J4 runtime, employee inability-report
+execution, Benefits Team workflow and API/UI remain deferred. Trusted local
+persistence does not prove provider authenticity, actual remote dispatch, wire
+bytes or exactly-once remote execution; employee statements remain unverified.
+`PROCESSABLE` still means eligible for processing, never paid.
+
 ### Repository inspection and authoritative design
 
 The authoritative working specification is present at
