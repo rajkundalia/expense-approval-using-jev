@@ -148,6 +148,7 @@ class CandidateInventory:
     selection_support: SelectionSupport
     candidates: tuple[j2.J2CandidateObservation, ...]
     selected_evaluation_id: str | None = None
+    member_evaluation_ids: tuple[str, ...] = ()
 
     def __post_init__(self):
         j2._exact(self.target, EvidenceAnchor)
@@ -157,10 +158,27 @@ class CandidateInventory:
         j2._exact(self.completeness, j2.ObservationSupport)
         j2._exact(self.selection_support, SelectionSupport)
         j2._exact(self.candidates, tuple)
+        j2._exact(self.member_evaluation_ids, tuple)
+        for identifier in self.member_evaluation_ids:
+            _validate_identifier(identifier)
+        if len(set(self.member_evaluation_ids)) != len(self.member_evaluation_ids):
+            raise ValueError("Duplicate population member.")
         for candidate in self.candidates:
             j2._exact(candidate, j2.J2CandidateObservation)
             if candidate.target != self.target:
                 raise ValueError("Candidate belongs to another anchor.")
+        if self.member_evaluation_ids:
+            observed = {c.evaluation_id for c in self.candidates}
+            members = set(self.member_evaluation_ids)
+            if (
+                self.stage != "RESULT_ANCHOR"
+                or not observed.issubset(members)
+                or (
+                    self.completeness is j2.ObservationSupport.SUPPORTED
+                    and observed != members
+                )
+            ):
+                raise ValueError("Population members differ from result candidates.")
         if len({c.evaluation_id for c in self.candidates}) != len(self.candidates):
             raise ValueError("Duplicate candidate identity.")
         if self.completeness not in (
@@ -171,14 +189,16 @@ class CandidateInventory:
         if self.presence is PopulationPresence.ABSENT:
             if (
                 self.candidates
+                or self.member_evaluation_ids
                 or self.completeness is not j2.ObservationSupport.SUPPORTED
             ):
                 raise ValueError("Absence requires a complete empty population.")
         elif self.presence is PopulationPresence.PRESENT:
-            if not self.candidates:
+            if not (self.candidates or self.member_evaluation_ids):
                 raise ValueError("Presence requires an affirmative member.")
         elif (
             self.candidates
+            or self.member_evaluation_ids
             or self.completeness is not j2.ObservationSupport.UNSUPPORTED
         ):
             raise ValueError("Unestablished population requires unsupported evidence.")
@@ -199,6 +219,12 @@ class CandidateInventory:
             and self.completeness is not j2.ObservationSupport.UNSUPPORTED
         ):
             raise ValueError("Unsupported selection requires unsupported arbitration.")
+        if self.stage == "RESULT_ANCHOR" and self.selection_support is not (
+            SelectionSupport.UNSUPPORTED
+            if self.presence is PopulationPresence.UNESTABLISHED
+            else SelectionSupport.NOT_REQUIRED
+        ):
+            raise ValueError("Result population never selects a winner.")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -289,6 +315,7 @@ class FinalProcessingRecord:
     )
     retired_context_event_id: str | None = None
     terminal_decision_event_id: str | None = None
+    result_inventory: CandidateInventory | None = None
 
     def __post_init__(self):
         for value, kind in (
@@ -371,7 +398,10 @@ class FinalProcessingRecord:
                 "STATE_NOT_ELIGIBLE",
                 "HANDOFF_ANCHOR_MISMATCH",
             },
-            FinalOutcome.SUPERSEDED: {"SOURCE_J2_SELECTION_CHANGED"},
+            FinalOutcome.SUPERSEDED: {
+                "SOURCE_J2_SELECTION_CHANGED",
+                "RESULT_ANCHOR_ATTEMPT_PRESENT",
+            },
             FinalOutcome.BLOCKED: BLOCKERS,
         }
         if self.reason not in reasons[self.outcome]:
@@ -426,12 +456,9 @@ class FinalProcessingRecord:
                 or self.duplicate_support is not j2.ObservationSupport.SUPPORTED
             ):
                 raise ValueError("Terminal processing requires full current authority.")
-            if (
-                self.context_before != self.handoff.context_after
-                or self.handoff.before != self.handoff.after
-            ):
+            if self.context_before != self.handoff.context_after:
                 raise ValueError(
-                    "Slice 1 terminal processing requires a normal handoff context."
+                    "Terminal processing requires the exact handoff result context."
                 )
             if (
                 self.authority.saved_j1_evaluation_id
@@ -519,7 +546,7 @@ class FinalProcessingRecord:
             )
             if self.financial.support is not expected_finance:
                 raise ValueError("Invalid audit financial observation.")
-            if self.outcome is FinalOutcome.SUPERSEDED and (
+            if self.reason == "SOURCE_J2_SELECTION_CHANGED" and (
                 self.source_inventory is None
                 or self.source_inventory.selection_support
                 is not SelectionSupport.ESTABLISHED
@@ -530,9 +557,16 @@ class FinalProcessingRecord:
                     "Supersession requires an affirmative different selection."
                 )
             if self.reason == "CANDIDATE_ARBITRATION_UNSUPPORTED" and (
-                self.source_inventory is None
-                or self.source_inventory.selection_support
-                is not SelectionSupport.UNSUPPORTED
+                (
+                    self.source_inventory is None
+                    or self.source_inventory.selection_support
+                    is not SelectionSupport.UNSUPPORTED
+                )
+                and (
+                    self.result_inventory is None
+                    or self.result_inventory.presence
+                    is not PopulationPresence.UNESTABLISHED
+                )
             ):
                 raise ValueError("Arbitration blocker requires unsupported selection.")
             if self.outcome in (FinalOutcome.STALE, FinalOutcome.SUPERSEDED) and (
@@ -617,10 +651,9 @@ class FinalProcessingRecord:
                             j2.ObservationSupport.SUPPORTED,
                         )
                         or self.context_before != self.handoff.context_after
-                        or self.handoff.before != self.handoff.after
                     ):
                         raise ValueError(
-                            "Semantic blockers require established normal local authority."
+                            "Semantic blockers require established local authority."
                         )
                     equal = (
                         self.command.min_confidence,
@@ -689,6 +722,7 @@ class FinalProcessingRecord:
                 "RECOVERY_NOT_ENABLED",
                 "CANDIDATE_ARBITRATION_UNSUPPORTED",
                 "SOURCE_J2_SELECTION_CHANGED",
+                "RESULT_ANCHOR_ATTEMPT_PRESENT",
             ):
                 if (
                     self.handoff is None
@@ -711,11 +745,6 @@ class FinalProcessingRecord:
                     raise ValueError(
                         "Temporary recovery boundary precedes arbitration."
                     )
-                if (
-                    self.reason != "RECOVERY_NOT_ENABLED"
-                    and self.handoff.before != self.handoff.after
-                ):
-                    raise ValueError("Slice 1 cannot arbitrate a recovery source.")
             if (
                 self.reason != "FINANCIAL_EVIDENCE_UNSUPPORTED"
                 and self.duplicate_support is not j2.ObservationSupport.NOT_ASSESSED
@@ -730,6 +759,51 @@ class FinalProcessingRecord:
                 raise ValueError(
                     "Unsupported finance is reached only after semantic and duplicate gates."
                 )
+        recovery = (
+            self.handoff is not None and self.handoff.before != self.handoff.after
+        )
+        if self.result_inventory is not None:
+            j2._exact(self.result_inventory, CandidateInventory)
+            result = self.result_inventory
+            if (
+                not recovery
+                or self.handoff.outcome is not j2.ApplicationOutcome.HANDOFF
+                or result.stage != "RESULT_ANCHOR"
+                or result.target != self.handoff.after.anchor
+                or self.handoff.after != self.before
+                or self.context_before != self.handoff.context_after
+                or self.source_inventory is None
+                or self.source_inventory.selection_support
+                is not SelectionSupport.ESTABLISHED
+                or self.source_inventory.selected_evaluation_id
+                != self.handoff.command.evaluation_id
+            ):
+                raise ValueError(
+                    "Result inventory requires established recovery source and current context."
+                )
+            if result.presence is PopulationPresence.PRESENT:
+                valid = self.reason == "RESULT_ANCHOR_ATTEMPT_PRESENT"
+            elif result.presence is PopulationPresence.UNESTABLISHED:
+                valid = self.reason == "CANDIDATE_ARBITRATION_UNSUPPORTED"
+            else:
+                valid = terminal or self.reason in _SEMANTIC_BLOCKERS | {
+                    "FINANCIAL_EVIDENCE_UNSUPPORTED"
+                }
+            if not valid:
+                raise ValueError(
+                    "Result population contradicts processing stage/outcome."
+                )
+        elif self.reason == "RESULT_ANCHOR_ATTEMPT_PRESENT" or (
+            recovery
+            and (
+                terminal
+                or self.reason
+                in _SEMANTIC_BLOCKERS | {"FINANCIAL_EVIDENCE_UNSUPPORTED"}
+            )
+        ):
+            raise ValueError(
+                "Recovery assessment requires an affirmatively absent result population."
+            )
         if (
             self.context_before.context is not None
             and self.context_before.context.state != self.before

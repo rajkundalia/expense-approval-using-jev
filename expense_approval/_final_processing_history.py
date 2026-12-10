@@ -429,9 +429,21 @@ def _core(connection, event, record):
                 raise app.MalformedFinalProcessingHistory(
                     "Final context artifact differs."
                 )
-    if record.source_inventory is not None:
-        for candidate in record.source_inventory.candidates:
-            history._validate_candidate_observation(connection, candidate)
+    for inventory in (record.source_inventory, record.result_inventory):
+        if inventory is not None:
+            for candidate in inventory.candidates:
+                history._validate_candidate_observation(connection, candidate)
+            for identifier in inventory.member_evaluation_ids:
+                member = _one(
+                    connection,
+                    "SELECT * FROM evaluations WHERE evaluation_id=?",
+                    (identifier,),
+                )
+                if member is None:
+                    raise app.MalformedFinalProcessingHistory(
+                        "Observed result member is missing."
+                    )
+                history._candidate_membership(connection, member, inventory.target)
     if record.evidence is not None:
         e = record.evidence
         revision = _revision(connection, a.anchor)

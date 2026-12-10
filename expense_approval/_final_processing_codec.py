@@ -33,6 +33,7 @@ _RECORDS = MappingProxyType(
                 "selection_support",
                 "candidates",
                 "selected_evaluation_id",
+                "member_evaluation_ids",
             ),
         ),
         "FinalAuthorityAssessment": (
@@ -64,6 +65,7 @@ _RECORDS = MappingProxyType(
                 "financial",
                 "retired_context_event_id",
                 "terminal_decision_event_id",
+                "result_inventory",
             ),
         ),
     }
@@ -80,6 +82,18 @@ _ENUMS = MappingProxyType(
 def _encode(value):
     for tag, (kind, names) in _RECORDS.items():
         if type(value) is kind:
+            # Preserve the exact closed Slice 1 representation for old receipts.
+            names = tuple(
+                name
+                for name in names
+                if not (
+                    (name == "result_inventory" and value.result_inventory is None)
+                    or (
+                        name == "member_evaluation_ids"
+                        and not value.member_evaluation_ids
+                    )
+                )
+            )
             return {
                 "record": tag,
                 "fields": {name: _encode(getattr(value, name)) for name in names},
@@ -97,6 +111,14 @@ def _decode(value):
         if value.get("record") in _RECORDS:
             _members(value, ("record", "fields"))
             kind, names = _RECORDS[value["record"]]
+            names = tuple(
+                name
+                for name in names
+                if not (
+                    name in ("result_inventory", "member_evaluation_ids")
+                    and name not in value["fields"]
+                )
+            )
             _members(value["fields"], names)
             return kind(**{name: _decode(value["fields"][name]) for name in names})
         if value.get("enum") in _ENUMS:

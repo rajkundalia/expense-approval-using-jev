@@ -215,11 +215,39 @@ def test_recovery_boundary_is_blocked_and_replayable(connection):
     _, _, retry, _ = pending_recovery(connection)
     with write_transaction(connection):
         h = apply(connection, retry).record
-    r = finalize(connection, h).record
-    assert r.reason == "RECOVERY_NOT_ENABLED"
+    # Persist the exact closed Slice 1 temporary-blocker shape. Slice 2 must
+    # replay that immutable decision, while a new operation can reconsider it.
+    from expense_approval._final_processing_history import _evidence
+    from expense_approval._final_processing_store import _persist
+
+    command = app.FinalProcessingCommand.from_settings(
+        operation_id=str(uuid4()),
+        handoff_operation_id=h.command.operation_id,
+        target=h.after.anchor,
+        settings=Settings(),
+        occurred_at=NOW + timedelta(seconds=100),
+    )
+    r = app.FinalProcessingRecord(
+        command,
+        app.FinalOutcome.BLOCKED,
+        "RECOVERY_NOT_ENABLED",
+        h.after,
+        h.after,
+        h,
+        h.context_after,
+        h.context_after,
+        _evidence(connection, h.after.anchor),
+    )
+    with write_transaction(connection):
+        _persist(connection, r)
+    encoded = app.encode_final_processing(r)
     assert r.source_inventory is r.authority is None
     assert balance(connection) == 0
     assert read(connection, r) == r
+    assert finalize(connection, h, operation_id=command.operation_id).record == r
+    assert finalize(connection, h).record.outcome is app.FinalOutcome.PROCESSABLE
+    assert read(connection, r) == r
+    assert app.encode_final_processing(read(connection, r)) == encoded
 
 
 def test_supported_nonhandoff_has_no_final_authority(connection):

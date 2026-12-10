@@ -9,6 +9,7 @@ from expense_approval import j2_application as j2
 from expense_approval._final_processing_authority import (
     _assess,
     _current_authority,
+    _result_inventory,
     _source_inventory,
 )
 from expense_approval._j1_application_financial import (
@@ -175,16 +176,19 @@ def _run(connection, command):
     values.update(context_before=context, context_after=context)
     if local is not None:
         return audit(app.FinalOutcome.BLOCKED, local.blocker, authority=local)
-    # Slice 1 deliberately emits no recovery processing authority. The local
-    # gate above is still required; no source/result arbitration is implemented.
-    if handoff.before != handoff.after:
-        return audit(app.FinalOutcome.BLOCKED, "RECOVERY_NOT_ENABLED")
     inventory = _source_inventory(connection, handoff)
     values["source_inventory"] = inventory
     if inventory.selection_support is app.SelectionSupport.UNSUPPORTED:
         return audit(app.FinalOutcome.BLOCKED, "CANDIDATE_ARBITRATION_UNSUPPORTED")
     if inventory.selected_evaluation_id != handoff.command.evaluation_id:
         return audit(app.FinalOutcome.SUPERSEDED, "SOURCE_J2_SELECTION_CHANGED")
+    if handoff.before != handoff.after:
+        result_inventory = _result_inventory(connection, handoff)
+        values["result_inventory"] = result_inventory
+        if result_inventory.presence is app.PopulationPresence.PRESENT:
+            return audit(app.FinalOutcome.SUPERSEDED, "RESULT_ANCHOR_ATTEMPT_PRESENT")
+        if result_inventory.presence is app.PopulationPresence.UNESTABLISHED:
+            return audit(app.FinalOutcome.BLOCKED, "CANDIDATE_ARBITRATION_UNSUPPORTED")
     authority = _assess(connection, command, handoff, current_snapshot)
     values["authority"] = authority
     if authority.blocker is not None:

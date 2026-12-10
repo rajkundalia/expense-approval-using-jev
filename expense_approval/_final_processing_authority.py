@@ -1,8 +1,11 @@
-"""Current normal-handoff authority; no transaction ownership or persistence."""
+"""Current normal/recovery authority; no transaction ownership or persistence."""
 
 from expense_approval import final_processing as app
 from expense_approval import j2_application as j2
-from expense_approval._j2_application_history import _discover_candidates
+from expense_approval._j2_application_history import (
+    _candidate_population,
+    _discover_candidates,
+)
 from expense_approval._j2_application_origin import require_semantic_lineage
 from expense_approval._semantic_prerequisite_eligibility import _reconstruct_candidate
 from expense_approval._semantic_prerequisite_reader import _read_prerequisite_snapshot
@@ -84,6 +87,31 @@ def _current_authority(connection, command, handoff):
         else None
     )
     return assessment, observation, snapshot
+
+
+def _result_inventory(connection, handoff):
+    candidates, members, unsupported = _candidate_population(
+        connection, target=handoff.after.anchor
+    )
+    return app.CandidateInventory(
+        handoff.after.anchor,
+        "RESULT_ANCHOR",
+        app.PopulationPresence.PRESENT
+        if members
+        else (
+            app.PopulationPresence.UNESTABLISHED
+            if unsupported
+            else app.PopulationPresence.ABSENT
+        ),
+        j2.ObservationSupport.UNSUPPORTED
+        if unsupported
+        else j2.ObservationSupport.SUPPORTED,
+        app.SelectionSupport.NOT_REQUIRED
+        if members or not unsupported
+        else app.SelectionSupport.UNSUPPORTED,
+        candidates,
+        member_evaluation_ids=members,
+    )
 
 
 def _assess(connection, command, handoff, snapshot):

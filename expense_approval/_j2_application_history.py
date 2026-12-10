@@ -31,6 +31,7 @@ from expense_approval.revision_context import (
 )
 from expense_approval.semantic_execution import ExecutionProvenanceStatus as Status
 from expense_approval.semantic_execution import read_execution_provenance
+from expense_approval.semantic_requests import UnsupportedClaimEvidence
 from expense_approval.semantic_responses import (
     InterpretedChoice,
     ResponseInterpretationError,
@@ -324,16 +325,9 @@ def _candidate(
     )
 
 
-def _discover_candidates(
-    connection: sqlite3.Connection, *, target: app.EvidenceAnchor
-) -> app.J2ApplicationSelection:
-    """Select exact-anchor attempts, including opaque, pending and legacy rows."""
-    _require_snapshot(connection)
-    app._exact(target, app.EvidenceAnchor)
-    candidates = []
-    # Union evaluation/admission coordinates prevents a contradictory owner
-    # association from hiding an independently identifiable candidate.
-    rows = _rows(
+def _candidate_rows(connection, target):
+    """Union raw evaluation/admission associations, without interpreting outcomes."""
+    return _rows(
         connection,
         """SELECT DISTINCT e.* FROM evaluations e
             LEFT JOIN semantic_execution_admissions a USING(evaluation_id)
@@ -353,16 +347,80 @@ def _discover_candidates(
             target.state_version,
         ),
     )
-    for row in rows:
+
+
+def _candidate_membership(connection, row, target):
+    """Flat membership proof independent of interpretation and candidate ordering."""
+    revision = _one(
+        connection,
+        "SELECT * FROM claim_revisions WHERE claim_id=? AND evidence_version=?",
+        (row["claim_id"], row["evidence_version"]),
+    )
+    if revision is None or revision["disposition"] != "ACCEPTED":
+        raise app.MalformedJ2ApplicationHistory("Candidate has no accepted source.")
+    actual = _stored_anchor(
+        row["claim_id"],
+        revision["revision_id"],
+        row["evidence_version"],
+        row["expected_status"],
+        row["expected_state_version"],
+    )
+    admission = _one(
+        connection,
+        "SELECT * FROM semantic_execution_admissions WHERE evaluation_id=?",
+        (row["evaluation_id"],),
+    )
+    if admission is not None:
+        _admission_association(connection, row, actual, admission)
+    if actual != target or row["question_kind"] != "J2":
+        raise app.MalformedJ2ApplicationHistory(
+            "Candidate source contradicts discovery anchor."
+        )
+
+
+def _candidate_population(connection, *, target):
+    """Empty-capable scan; finish relevant integrity inspection after unsupported rows.
+
+    Members establish presence independently of a complete/rankable inventory.
+    No selection or favorable interpretation is needed at a recovery result anchor.
+    """
+    _require_snapshot(connection)
+    app._exact(target, app.EvidenceAnchor)
+    candidates, members, unsupported = [], [], False
+    for row in _candidate_rows(connection, target):
         if row["question_kind"] != "J2":
             _exclude_non_j2(connection, row, target)
             continue
-        candidate = _candidate(connection, row)
+        try:
+            _candidate_membership(connection, row, target)
+        except (app.UnsupportedJ2ApplicationHistory, UnsupportedClaimEvidence):
+            unsupported = True
+            continue
+        members.append(row["evaluation_id"])
+        try:
+            candidate = _candidate(connection, row)
+        except (app.UnsupportedJ2ApplicationHistory, UnsupportedClaimEvidence):
+            unsupported = True
+            continue
         if candidate.target != target:
             raise app.MalformedJ2ApplicationHistory(
                 "Candidate source contradicts discovery anchor."
             )
         candidates.append(candidate)
+    return tuple(candidates), tuple(sorted(members)), unsupported
+
+
+def _discover_candidates(
+    connection: sqlite3.Connection, *, target: app.EvidenceAnchor
+) -> app.J2ApplicationSelection:
+    """Select exact-anchor attempts, including opaque, pending and legacy rows."""
+    _require_snapshot(connection)
+    app._exact(target, app.EvidenceAnchor)
+    candidates, _, unsupported = _candidate_population(connection, target=target)
+    if unsupported:
+        raise app.UnsupportedJ2ApplicationHistory(
+            "Required candidate arbitration is unsupported."
+        )
     if not candidates:
         raise LookupError("No J2 evaluation exists at the requested anchor.")
     ordered = app._rank(candidates)
