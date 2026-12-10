@@ -2452,6 +2452,126 @@ persistence does not prove provider authenticity, actual remote dispatch, wire
 bytes or exactly-once remote execution; employee statements remain unverified.
 `PROCESSABLE` still means eligible for processing, never paid.
 
+### Milestone 17 — Guarded Final Processing and Serialized Allowance Enforcement
+
+The local final-processing service now takes an explicitly supplied, accepted J2
+`SUPPORTED` handoff through renewed authority and atomic final financial checks.
+It supports normal handoffs and named-retry recovery bridges. This checkpoint
+supersedes earlier deferrals of final financial processing and consumption;
+provider dispatch and application orchestration remain deferred.
+
+**Public interface.** `expense_approval.final_processing` exposes:
+
+```python
+finalize_claim(connection, *, operation_id, handoff_operation_id,
+               target, settings, occurred_at)
+read_final_processing(connection, *, operation_id)
+encode_final_processing(record)
+decode_final_processing(text)
+```
+
+Commands, records, observations and results are frozen values. Operation and
+handoff operation IDs are canonical UUID4 strings; `target` is an `EvidenceAnchor`.
+Command identity includes effective thresholds and UTC-normalized time, excluding
+credentials. Strict decoding enforces the closed `final-processing-receipt` v1
+contract; each immutable `FINAL_PROCESSING_RECORDED` event uses its operation ID.
+
+**Current authority.** Historical handoff proof establishes original J2 admission,
+guarded capture, selected-J1 provenance and source/result associations. Fresh
+processing then checks current coordinates and eligible lifecycle, accepted
+evidence/admission, exact context and semantic lineage, and absence of outstanding
+employee action. Current J2 source arbitration follows UTC start descending, then
+exact evaluation ID ascending, including pending, failed, legacy and unsupported
+attempts. Selection precedes favorability; no favorable fallback is permitted.
+Effective thresholds must equal the original J2 admission, and renewed J1 at the
+current target must still select that exact saved J1 and satisfy its prerequisite.
+No J1-application receipt gate or substitute favorable J1 is introduced.
+
+Recovery additionally proves the exact named failed witness, technical predecessor,
+state-only advancement and emitted awaiting context, preserving evidence and all
+four counters. Source arbitration is renewed at the technical anchor; the resulting
+anchor's population is inspected separately. Affirmative absence permits further
+assessment. Any proven resulting-anchor J2 member displaces the bridge, regardless
+of favorability or available ranking (`RESULT_ANCHOR_ATTEMPT_PRESENT`); unproven
+absence blocks with `CANDIDATE_ARBITRATION_UNSUPPORTED`. Known contradictions take
+precedence within each reached stage. No cross-anchor ranking occurs. A fresh
+normal successor requires a new explicit command identifying its own handoff;
+ancestral recovery proofs remain historical, without renewed ancestral selection.
+
+**Final outcomes and lifecycle.** Duplicate rechecking precedes current allowance
+assessment, using integer-paise arithmetic and invoice-date periods. Uncapped
+policies do not read consumed balances.
+
+| Outcome | Effect |
+| --- | --- |
+| `PROCESSABLE / FINAL_CHECKS_PASSED` | Full accepted request contributes once to derived consumption. |
+| `POLICY_RESTRICTION / FINAL_ALLOWANCE_EXCEEDED` | Final deficit restriction; exact financial observation, no partial reduction or consumption. |
+| `STALE`, `SUPERSEDED`, `BLOCKED` | Immutable audit only; preserve claim/context and leave unreached stages unassessed. |
+
+The defensive `FINAL_DUPLICATE_CONFLICT` receipt contract remains, but the existing
+identity index prevents coherent competing ownership at finalization. Contradictory
+persisted ownership raises integrity failure; the index is not weakened. Unsupported
+required authority/finances cannot authorize processing; malformed facts raise,
+and unexpected dependency/database failures propagate.
+
+Both terminal outcomes advance state once, clear the question pointer and retire
+the exact prior context without a successor, question, obligation or response
+consumption. Accepted evidence, identity, money, original submission and counters
+are preserved. Final restriction does not use revision-specific
+`TERMINAL_RESTRICTION`. Existing lifecycle/index rules retain a processable line's
+exclusion, release a restricted line for a new claim, and reject terminal edits or
+cancellation. `PROCESSABLE` means eligible for processing, never paid.
+
+**Serialization and idempotency.** `finalize_claim()` owns `BEGIN IMMEDIATE` through
+commit on the repository's explicit-transaction SQLite connection. It requires
+schema v2, foreign keys enabled, standard `str` decoding and no active transaction
+or savepoint. All authorizing reads, guarded transition, retirement representation
+and receipt insertion share that transaction. No committed result escapes before
+successful commit; body/commit failures roll back. Same-claim writers converge on
+one canonical terminal receipt across handoffs and operation IDs; different claims
+sharing allowance see committed consumption serially. Busy/lock errors propagate
+without automatic retry. Consumption remains derived from `PROCESSABLE` claims;
+no ledger, debit, reservation or schema migration is added.
+
+Exact normalized replay returns `EXACT_REPLAY`; conflicting operation reuse raises
+`FinalProcessingConflict`. New operations against either supported M17 terminal
+outcome return `CANONICAL_RETURN` without writing or reserving the new operation ID.
+Caller claim/revision identity and requested historical handoff ownership/integrity
+remain mandatory; renewed eligibility is bypassed. A coherent existing
+`PROCESSABLE` result lacking supported M17 provenance may return
+`EXISTING_PROCESSABLE` with `UNPROVEN` or `UNSUPPORTED` provenance, no final record
+or fabricated canonical ID, and no financial reassessment. Missing receipts do not
+prove pre-M17 origin. Recognizable contradictions raise; insufficient minimum
+proof or unsupported required replay history raises unsupported history. Legacy
+processable amounts continue counting. Historical `RECOVERY_NOT_ENABLED` receipts
+remain immutable and replayable; reconsideration requires a new operation ID.
+
+**History, coverage and limits.** `read_final_processing()` requires a caller-owned
+consistent snapshot. It corroborates saved facts and terminal projections without
+renewing selection or recomputing historical balances. Later admissions and
+completed pending attempts do not rewrite saved inventories. Completeness and
+original aggregate balances remain serialized trusted-service observations;
+schema v2 has no independent insertion/mutation log proving them retrospectively.
+Narrow terminal-context adapters preserve earlier J1/J2/context history and the
+nonrecursive, decreasing-state dependency boundary.
+
+Existing production-path coverage spans clarification/accepted response through
+finalization, named recovery, mixed J1/J2 origins, successor handoffs, commit/reopen,
+replay/canonical ownership, terminal protection, allowance competition and rollback.
+Slice 3's focused assessment found no consequential uncovered integration behavior;
+no additional tests or implementation changes were needed. Accepted verification
+is reused: 148 distinct final-processing cases, 143 shared J2 cases and unaffected
+earlier regressions, plus repository-wide Ruff lint/format. Earlier overlapping
+checkpoints are not additive; no full-suite claim is made. This README-only slice
+runs whitespace and review-patch checks without pytest/Ruff reruns.
+
+Provider integration/dispatch, automatic orchestration/retry/recovery, J3/J4 runtime,
+employee inability reporting, Benefits Team workflow, FastAPI/UI and unrelated
+infrastructure remain deferred. J3/J4 are separate diagnostic V1 obligations,
+not financial finalization gates. Trusted local persistence proves neither provider
+authenticity, actual remote dispatch nor exactly-once remote execution. Employee
+statements remain unverified.
+
 ### Repository inspection and authoritative design
 
 The authoritative working specification is present at
