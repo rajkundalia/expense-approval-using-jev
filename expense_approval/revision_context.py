@@ -1004,6 +1004,15 @@ def read_active_revision_context(
     claim = get_claim(connection, claim_id)
     if claim is None:
         raise LookupError("Claim does not exist.")
+    if claim["status"] in ("PROCESSABLE", "POLICY_RESTRICTION"):
+        from expense_approval._final_processing_history import _terminal_retirement
+        from expense_approval.final_processing import UnsupportedFinalProcessingHistory
+
+        try:
+            if _terminal_retirement(connection, claim_id):
+                return ContextLookup(None, None, RevisionReason.CONTEXT_UNAVAILABLE)
+        except UnsupportedFinalProcessingHistory:
+            return ContextLookup(None, None, RevisionReason.CONTEXT_UNVERIFIABLE)
     try:
         with closing(connection.cursor()) as cursor:
             cursor.row_factory = sqlite3.Row

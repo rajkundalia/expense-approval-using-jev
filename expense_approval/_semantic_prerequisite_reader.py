@@ -345,6 +345,15 @@ def _receipt_contexts_supported(receipt, result):
 
 
 def _read_contexts(connection, current):
+    if current.anchor.status in ("PROCESSABLE", "POLICY_RESTRICTION"):
+        from expense_approval._final_processing_history import _terminal_retirement
+        from expense_approval.final_processing import UnsupportedFinalProcessingHistory
+
+        try:
+            if _terminal_retirement(connection, current.anchor.claim_id):
+                return None, None, (), {}
+        except UnsupportedFinalProcessingHistory:
+            return None, PrerequisiteReason.CONTEXT_UNPROVEN, (), {}
     events = _rows(
         connection,
         "SELECT * FROM claim_events WHERE claim_id=? AND event_kind IN (?,?,?) ORDER BY event_id",
