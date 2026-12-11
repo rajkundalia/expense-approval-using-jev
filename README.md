@@ -2572,6 +2572,163 @@ not financial finalization gates. Trusted local persistence proves neither provi
 authenticity, actual remote dispatch nor exactly-once remote execution. Employee
 statements remain unverified.
 
+### Milestone 18 — Semantic provider integration and remote execution
+
+`semantic_provider.JevProvider` uses the pinned `typesafe-sdk==0.7.5` with
+`typesafe/jev-1.14-20261014` and OpenRouter's `https://openrouter.ai/api` root.
+The SDK appends `/v1/systemone`. Credentials come explicitly from
+`Settings.openrouter_api_key`; `load_settings(os.environ)` reads
+`OPENROUTER_API_KEY`. A `.env` file is not loaded automatically. Missing or invalid
+local configuration fails before execution admission. The client uses a 30-second
+HTTP timeout, `RetryPolicy(max_retries=0)` and `compression=False`; there is no
+model fallback. Do not print keys, raw SDK exceptions or provider error bodies.
+
+**One explicit attempt.** `semantic_runtime.execute_semantic_attempt()` accepts
+`connection`, keyword-only `evaluation_id`, `evaluation_run_id`, `target`,
+`question_kind` (`J1` or `J2`), `settings`, `admitted_at`, optional
+`retry_evaluation_id`, and an injectable completion `clock` (default `utc_now`).
+It forwards the request produced by existing execution admission. Its frozen
+`SemanticAttemptResult` contains `admission_result` and optional `capture`.
+Capturing a response does not apply an outcome or finalize a claim.
+
+Use a schema-v2 connection from `connect_database()`, with foreign keys enabled
+and standard text decoding. The runtime rejects an active transaction/savepoint
+or incompatible connection transaction settings without committing or rolling
+back caller work. Use the connection exclusively during the call. The runtime:
+
+1. Prepares the provider and validates local configuration.
+2. Admits the attempt in a short `write_transaction()` and commits.
+3. Invokes the provider once, outside every database transaction, only for a new
+   admission.
+4. Captures completion in a separate short transaction and commits before returning.
+
+Current evidence or status can change while the provider runs. Existing stale
+capture and outcome-application guards preserve newer state. Admission reserves
+no allowance and does not establish exactly-once remote execution.
+
+**Response boundaries and failures.** A successful SDK result exposes its original
+HTTP text through `response.raw_http_response.text`. The adapter returns that text
+unchanged; it does not serialize normalized SDK answers or repeat semantic checks.
+Guarded capture uses the existing application interpreter with the admitted
+request and thresholds. SDK acceptance is not application semantic acceptance.
+
+| SDK failure | Captured failure code |
+| --- | --- |
+| `TypeSafeAPITimeoutError` | `TIMEOUT` |
+| Other `TypeSafeAPIConnectionError` | `CONNECTION_ERROR` |
+| `TypeSafeAPIResponseValidationError` | `INVALID_RESPONSE` |
+| Other `TypeSafeAPIError` | `PROVIDER_ERROR` |
+
+An SDK-rejected response has a failure code and no response/interpretation text.
+An SDK-accepted response can instead retain its original text and an application
+interpretation failure. Neither is a semantic rejection of the expense. Existing
+explicit outcome application routes current critical-call failures to technical
+`HUMAN_REVIEW`; capture alone leaves the claim unchanged. Authentication failures
+require credential correction; rate limits and other provider failures never
+trigger automatic retry. Unexpected errors and persistence failures propagate.
+
+**Explicit application, retry and replay.** After inspecting a captured J1 attempt,
+the caller may separately apply it:
+
+```python
+# attempt is the returned SemanticAttemptResult; settings are the chosen settings.
+from uuid import uuid4
+from expense_approval.clock import utc_now
+from expense_approval.database import write_transaction
+from expense_approval.j1_application import apply_j1_outcome
+
+if attempt.capture is not None:
+    with write_transaction(connection):
+        applied = apply_j1_outcome(
+            connection,
+            operation_id=str(uuid4()),
+            evaluation_id=attempt.capture.evaluation_id,
+            target=attempt.admission_result.assessment.target_anchor,
+            settings=settings,
+            occurred_at=utc_now(),
+        )
+```
+
+J2 uses the separate `apply_j2_outcome()` interface. A J1 handoff still requires
+a new explicit J2 runtime call; a supported J2 handoff still requires explicit
+`finalize_claim()`. None of these steps is scheduled by the runtime. Keep each
+application operation ID stable if replaying that application command.
+
+An explicit technical retry uses a new evaluation ID and the named failed
+`retry_evaluation_id`, current target and fresh admission timestamp. Existing
+admission renews prerequisites; retries do not recount employee responses.
+Reusing the original execution command, including its stable `admitted_at`, is
+historical replay: `admission_result.replayed` is true and no provider call occurs.
+The existing capture is returned where available, otherwise `capture` is `None`.
+Blocked admission also returns no capture and never dispatches. Even replay
+requires valid local provider configuration.
+
+**Interrupted attempts.** A process failure after admission or remote execution
+but before durable capture can leave admission-only history. A timeout can mean
+remote execution occurred but its response was lost. Replay never redispatches
+or reconciles that history. Capture/commit failure propagates without another
+remote call; it must not be reported as a controlled provider failure. Automatic
+reconciliation, pending-attempt takeover and exactly-once remote guarantees are
+not provided.
+
+**Controlled verification.** One integration scenario uses the actual SDK with
+controlled transport responses, then the runtime and explicit J1/J2 application,
+ending at the J2 handoff. Existing provider tests distinguish SDK rejection from
+SDK-accepted text; existing capture and application tests cover interpretation
+failures and technical referral. These contracts are reused without new routing
+or failure matrices. Offline verification makes no provider calls.
+
+**Single live J1 smoke test — instructions only, not yet run.** This separately
+authorized check requires a developer-supplied `OPENROUTER_API_KEY`. Run once in
+the locked Python 3.12.14 environment against a fresh scratch database. Do not
+substitute a mocked transport, query the model catalogue, retry on failure or
+apply an outcome. Use these steps when the live check is requested:
+
+1. Load `settings = load_settings(os.environ)`; stop without a call if the key is
+   missing or blank. Initialize `.tmp/milestone18-live-j1.sqlite3` only if that
+   path does not already exist; retain it afterwards rather than rerunning.
+2. Capture `submitted_at = utc_now()`. In `write_transaction(connection)`, use
+   `admit_initial_claim()` with a new UUID4 operation ID and this synthetic input:
+
+   ```python
+   {
+       "employee_id": "synthetic-m18-smoke",
+       "merchant_name": "Synthetic sports shop",
+       "invoice_number": "synthetic-j1-001",
+       "invoice_date": business_date(lambda: submitted_at).isoformat(),
+       "invoice_item_name": "Running shoes",
+       "invoice_item_amount": "100.00",
+       "reimbursement_category": "WELLNESS",
+       "requested_reimbursement": "100.00",
+       "employee_justification": "For my daily running",
+   }
+   ```
+
+3. After committing initial admission, obtain `target` from
+   `build_semantic_request(connection, claim_id=initial.claim_id, question_kind="J1").anchor`.
+   Call `execute_semantic_attempt()` once with new evaluation/run UUID4 IDs,
+   `question_kind="J1"`, the loaded settings and `admitted_at=utc_now()`.
+   The existing builder/adapter fixes `typesafe/jev-1.14-20261014`; use the real
+   provider without transport replacement. Do not invoke J2 or apply an outcome.
+4. Close and reopen the database. In a consistent transaction, call
+   `read_execution_provenance()` for that evaluation ID. Require its capture to
+   equal the returned capture, with original response text, no failure code and
+   recorded interpretation. No particular label, confidence or routing outcome
+   is required. This establishes durable response capture from the real call.
+5. Record the evaluation ID, safe result and scratch database path. Missing
+   credentials mean not run. A controlled failure or exception is reported as
+   such, without another call; it does not satisfy the successful-response check.
+
+Use `uv run --python 3.12.14 --locked --offline python -` from the repository root
+for the eventual smoke script via standard input. `--offline` prevents dependency
+fetching, not the intended inference. Never include credentials or arbitrary
+provider details in the verification report.
+
+Automatic claim progression/retry/recovery, interrupted-attempt reconciliation,
+J3/J4 runtime, employee inability reporting, Benefits Team workflow, FastAPI/UI
+and unrelated infrastructure remain deferred. `PROCESSABLE` still means eligible
+for processing, not paid; employee evidence remains unverified.
+
 ### Repository inspection and authoritative design
 
 The authoritative working specification is present at
