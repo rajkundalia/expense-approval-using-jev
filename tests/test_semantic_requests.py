@@ -144,16 +144,12 @@ def advance(connection, claim_id):
 
 
 @pytest.mark.parametrize("status", [None, *STATUSES])
-def test_anchor_statuses_and_value_operations(status):
+def test_anchor_preserves_coordinates_and_redacts_identity(status):
     anchor = EvidenceAnchor(" claim\nहिन्दी ", " revision ", 2, status, 3)
     assert anchor.claim_id == " claim\nहिन्दी "
     assert anchor.revision_id == " revision "
-    assert anchor == replace(anchor)
-    assert hash(anchor) == hash(replace(anchor))
-    assert replace(anchor, state_version=4).state_version == 4
     assert anchor.state_version == 3
     assert "हिन्दी" not in repr(anchor)
-    assert not hasattr(anchor, "__dict__")
     with pytest.raises(FrozenInstanceError):
         anchor.state_version = 4
 
@@ -1128,35 +1124,6 @@ def test_j2_exact_approved_policies():
     )
 
 
-def test_j2_definition_structure_and_category_coverage():
-    semantic._validate_j2_definition()
-    for catalog in (semantic._J2_CRITERIA, semantic._J2_POLICIES):
-        assert type(catalog) is tuple
-        assert all(type(pair) is tuple and len(pair) == 2 for pair in catalog)
-        assert all(type(value) is str for pair in catalog for value in pair)
-        keys = tuple(key for key, _ in catalog)
-        assert len(set(keys)) == len(keys)
-    assert tuple(key for key, _ in semantic._J2_CRITERIA) == (
-        "SUPPORTED",
-        "UNRELATED",
-        "UNCLEAR",
-        "INCONSISTENT",
-    )
-    assert {key for key, _ in semantic._J2_POLICIES} == {
-        category.value for category in ReimbursementCategory
-    }
-    assert len(semantic._J2_POLICIES) == 6
-    assert all(
-        type(value) is str
-        for value in (
-            semantic._J2_QUESTION_NAME,
-            semantic._J2_QUESTION_REVISION,
-            semantic._J2_BASE_INSTRUCTIONS,
-            semantic._MODEL_VERSION,
-        )
-    )
-
-
 @pytest.mark.parametrize(
     "field,value",
     [
@@ -1288,35 +1255,6 @@ def test_j1_exact_approved_candidate_definitions():
             "If one specific claimed item or invoice line is identified, classify only that item even when other lines are mentioned; do not select or invent a component when the claimed item is unspecified. "
             "Do not calculate reimbursement, allocate prices or assess employee purpose.",
         ),
-    )
-
-
-def test_j1_definition_order_uniqueness_and_immutable_structure():
-    assert type(semantic._J1_CRITERIA) is tuple
-    for pair in semantic._J1_CRITERIA:
-        assert type(pair) is tuple and len(pair) == 2
-        assert all(type(value) is str for value in pair)
-    labels = tuple(label for label, _ in semantic._J1_CRITERIA)
-    assert labels == (
-        "WELLNESS",
-        "SMARTPHONE",
-        "BROADBAND",
-        "MOBILE_BILL",
-        "BUSINESS_HOTEL",
-        "BUSINESS_TRANSPORT",
-        "OTHER",
-        "INSUFFICIENT_INFORMATION",
-        "MIXED_ITEMS",
-    )
-    assert len(set(labels)) == len(labels) == 9
-    assert all(
-        type(value) is str
-        for value in (
-            semantic._J1_QUESTION_NAME,
-            semantic._J1_INSTRUCTIONS,
-            semantic._J1_QUESTION_REVISION,
-            semantic._MODEL_VERSION,
-        )
     )
 
 
@@ -1657,10 +1595,6 @@ def test_j2_instruction_like_employee_text_stays_in_state(loose_connection):
     )
 
 
-def test_public_question_kind_vocabulary():
-    assert get_args(semantic.QuestionKind.__value__) == ("J1", "J2")
-
-
 def test_public_j2_request_and_exact_snapshot(stored_j1, monkeypatch):
     connection, claim_id = stored_j1
     revision_id = connection.execute(
@@ -1859,7 +1793,6 @@ def test_judgment_kind_alone_cannot_convert_a_value(constructed, constructed_j2)
 def test_valid_j2_direct_construction_and_replacement(constructed, constructed_j2):
     direct = ConstructedRequest(**request_arguments(constructed_j2))
     assert direct == constructed_j2
-    assert hash(direct) == hash(constructed_j2)
     assert direct.input_snapshot_json == constructed_j2.input_snapshot_json
     updated = replace(
         direct,

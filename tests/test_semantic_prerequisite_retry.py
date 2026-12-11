@@ -659,8 +659,9 @@ def test_required_link_to_missing_record_raises_even_with_unsupported_context(
         connection.execute("ROLLBACK")
 
 
-@pytest.mark.parametrize("kind", ["J1", "J2"])
-@pytest.mark.parametrize("profile", ["unsupported-format", "unsupported-version"])
+@pytest.mark.parametrize(
+    "kind,profile", [("J1", "unsupported-format"), ("J2", "unsupported-version")]
+)
 @pytest.mark.parametrize(
     "blocker", [None, "STALE", "DIAGNOSTIC", "pending", "terminal"]
 )
@@ -705,11 +706,16 @@ def test_unsupported_request_retains_examined_metadata_without_retry_provenance(
         assert snapshot(connection) == before
 
 
-@pytest.mark.parametrize("kind", ["J1", "J2"])
-@pytest.mark.parametrize("stage", ["definition", "construction"])
 @pytest.mark.parametrize(
-    "error_type",
-    [KeyError, TypeError, ValueError, RuntimeError, OverflowError, RecursionError],
+    "kind,stage,error_type",
+    [
+        ("J1", "definition", KeyError),
+        ("J1", "definition", TypeError),
+        ("J2", "definition", ValueError),
+        ("J2", "definition", RuntimeError),
+        ("J1", "construction", OverflowError),
+        ("J2", "construction", RecursionError),
+    ],
 )
 def test_application_definition_and_construction_failures_escape_unchanged(
     connection, monkeypatch, kind, stage, error_type

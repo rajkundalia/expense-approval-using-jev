@@ -87,14 +87,25 @@ def cancel(connection, state):
     )
 
 
-@pytest.mark.parametrize("reason", [None, *RequestReason])
-@pytest.mark.parametrize("outcome", list(RevisionOutcome))
+@pytest.mark.parametrize(
+    "reason,outcome",
+    [
+        # Acceptance and each response limit carry action-specific counter/context facts.
+        *[(reason, RevisionOutcome.ADMITTED) for reason in (None, *RequestReason)],
+        *[(reason, RevisionOutcome.LIMIT_REACHED) for reason in RequestReason],
+        # Other receipt outcomes use the same reader for ordinary and counted actions.
+        *[
+            (reason, outcome)
+            for reason in (None, RequestReason.SEMANTIC_CLARIFICATION)
+            for outcome in RevisionOutcome
+            if outcome not in (RevisionOutcome.ADMITTED, RevisionOutcome.LIMIT_REACHED)
+        ],
+    ],
+)
 def test_every_outcome_and_action_replays_committed_history_without_writes(
     connection, reason, outcome, monkeypatch
 ):
     action = RevisionAction.ORDINARY_CORRECTION if reason is None else ACTIONS[reason]
-    if outcome is RevisionOutcome.LIMIT_REACHED and reason is None:
-        return  # No ordinary correction limit exists.
     if outcome is RevisionOutcome.LIMIT_REACHED:
         counter = ACTION_COUNTER[action]
         counts = replace(
@@ -181,9 +192,14 @@ def test_every_outcome_and_action_replays_committed_history_without_writes(
     )
 
 
-@pytest.mark.parametrize("reason", [None, *RequestReason])
 @pytest.mark.parametrize(
-    "later", ["admission", "legacy", "cancellation", "restriction"]
+    "reason,later",
+    [
+        *[(reason, "admission") for reason in (None, *RequestReason)],
+        *[(None, later) for later in ("legacy", "cancellation", "restriction")],
+        (RequestReason.SEMANTIC_CLARIFICATION, "restriction"),
+        (RequestReason.J1_MIXED_ITEMS, "restriction"),
+    ],
 )
 def test_historical_acceptance_survives_later_changes(connection, reason, later):
     event, context = (

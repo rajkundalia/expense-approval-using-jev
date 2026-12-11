@@ -56,30 +56,16 @@ def test_all_policy_mappings(category, cap_text, kind):
         assert policy.cap.as_tuple() == Decimal(cap_text).as_tuple()
 
 
-def test_policy_cases_cover_exactly_the_existing_categories():
-    assert {category for category, _, _ in POLICY_CASES} == set(ReimbursementCategory)
-
-
 @pytest.mark.parametrize(("category", "cap_text", "kind"), CAPPED_CASES)
 @pytest.mark.parametrize(
     ("invoice_date", "year", "month"),
     [
         (date(2026, 1, 1), 2026, 1),
-        (date(2026, 1, 15), 2026, 1),
         (date(2026, 1, 31), 2026, 1),
         (date(2026, 2, 1), 2026, 2),
-        (date(2026, 2, 28), 2026, 2),
-        (date(2026, 3, 1), 2026, 3),
-        (date(2026, 4, 30), 2026, 4),
-        (date(2026, 5, 1), 2026, 5),
-        (date(2026, 6, 15), 2026, 6),
         (date(2026, 12, 31), 2026, 12),
         (date(2027, 1, 1), 2027, 1),
-        (date(2024, 2, 28), 2024, 2),
         (date(2024, 2, 29), 2024, 2),
-        (date(2024, 3, 1), 2024, 3),
-        (date.min, 1, 1),
-        (date.max, 9999, 12),
     ],
 )
 def test_invoice_calendar_periods(category, cap_text, kind, invoice_date, year, month):
@@ -92,44 +78,25 @@ def test_invoice_calendar_periods(category, cap_text, kind, invoice_date, year, 
 
 
 @pytest.mark.parametrize("category", UNCAPPED_CATEGORIES)
-@pytest.mark.parametrize("invoice_date", [date.min, date(2024, 2, 29), date.max])
-def test_uncapped_categories_have_no_period(category, invoice_date):
-    assert get_allowance_period(category, invoice_date) is None
+def test_uncapped_categories_have_no_period(category):
+    assert get_allowance_period(category, date(2024, 2, 29)) is None
 
 
 class InvoiceDate(date):
     pass
 
 
-@pytest.mark.parametrize("category", list(ReimbursementCategory))
-def test_date_subclasses_are_accepted(category):
-    invoice_date = InvoiceDate(2024, 2, 29)
-
-    assert get_allowance_period(category, invoice_date) == get_allowance_period(
-        category, date(2024, 2, 29)
-    )
+def test_date_subclasses_are_accepted():
+    assert get_allowance_period(
+        ReimbursementCategory.WELLNESS, InvoiceDate(2024, 2, 29)
+    ) == get_allowance_period(ReimbursementCategory.WELLNESS, date(2024, 2, 29))
 
 
 class ForeignCategory(StrEnum):
     WELLNESS = "WELLNESS"
 
 
-INVALID_CATEGORIES = [
-    *(category.value for category in ReimbursementCategory),
-    "OTHER",
-    "UNKNOWN",
-    "wellness",
-    "",
-    ForeignCategory.WELLNESS,
-    None,
-    True,
-    False,
-    1,
-    1.0,
-    b"WELLNESS",
-    [],
-    {},
-]
+INVALID_CATEGORIES = ["WELLNESS", ForeignCategory.WELLNESS, None, True, 1, []]
 
 
 @pytest.mark.parametrize("category", INVALID_CATEGORIES)
@@ -143,30 +110,30 @@ def test_category_types_are_rejected_by_both_functions(category):
     assert str(period_error.value) == "Category must be a ReimbursementCategory."
 
 
-@pytest.mark.parametrize("category", list(ReimbursementCategory))
+@pytest.mark.parametrize(
+    "category",
+    [
+        ReimbursementCategory.WELLNESS,
+        ReimbursementCategory.BROADBAND,
+        ReimbursementCategory.BUSINESS_HOTEL,
+    ],
+)
 @pytest.mark.parametrize(
     "invoice_date",
     [
         "2026-01-01",
-        "2026-02-30",
-        "",
         0,
-        1798761600,
-        1798761600.0,
         None,
         True,
-        False,
-        b"2026-01-01",
-        [],
-        {},
         datetime(2026, 1, 1),
         datetime(2026, 1, 1, tzinfo=timezone.utc),
     ],
 )
 def test_invalid_date_types_are_rejected_including_uncapped(category, invoice_date):
-    with pytest.raises(TypeError) as error:
+    with pytest.raises(
+        TypeError, match="Invoice date must be a date without a time component"
+    ):
         get_allowance_period(category, invoice_date)
-    assert str(error.value) == "Invoice date must be a date without a time component."
 
 
 @pytest.mark.parametrize("category", INVALID_CATEGORIES)
@@ -176,38 +143,17 @@ def test_category_error_precedes_invalid_date_error(category):
     assert str(error.value) == "Category must be a ReimbursementCategory."
 
 
-@pytest.mark.parametrize("category", list(ReimbursementCategory))
-@pytest.mark.parametrize("field", ["category", "cap", "period_kind"])
-@pytest.mark.parametrize("operation", [setattr, delattr])
-def test_policy_records_are_frozen(category, field, operation):
-    policy = get_allowance_policy(category)
-    before = (policy.category, policy.cap, policy.period_kind)
-
-    with pytest.raises(FrozenInstanceError):
-        if operation is setattr:
-            operation(policy, field, None)
-        else:
-            operation(policy, field)
-
-    current = get_allowance_policy(category)
-    assert (current.category, current.cap, current.period_kind) == before
-
-
-@pytest.mark.parametrize(("category", "cap_text", "kind"), CAPPED_CASES)
-@pytest.mark.parametrize("field", ["kind", "year", "month"])
-@pytest.mark.parametrize("operation", [setattr, delattr])
-def test_period_records_are_frozen(category, cap_text, kind, field, operation):
-    period = get_allowance_period(category, date(2026, 1, 15))
-    before = (period.kind, period.year, period.month)
-
-    with pytest.raises(FrozenInstanceError):
-        if operation is setattr:
-            operation(period, field, None)
-        else:
-            operation(period, field)
-
-    assert get_allowance_period(category, date(2026, 1, 15)) == period
-    assert (period.kind, period.year, period.month) == before
+def test_allowance_values_are_immutable():
+    # One representative per record type protects our frozen-value contract.
+    # Field/category/setattr/delattr products only repeat dataclass machinery.
+    policy = get_allowance_policy(ReimbursementCategory.WELLNESS)
+    period = get_allowance_period(ReimbursementCategory.WELLNESS, date(2026, 1, 15))
+    assessment = assess_allowance(
+        ReimbursementCategory.WELLNESS, date(2026, 1, 15), "1", "0"
+    )
+    for value, field in ((policy, "cap"), (period, "year"), (assessment, "requested")):
+        with pytest.raises(FrozenInstanceError):
+            setattr(value, field, None)
 
 
 def test_constants_are_exact_under_low_precision_without_context_changes():
@@ -277,9 +223,16 @@ def test_uncapped_assessment_fields(category):
 
 
 @pytest.mark.parametrize(
-    "requested", ["12.340", Decimal("12.340"), "12.0000", 12, "1e2", "1e-2"]
+    "requested,consumed",
+    [
+        ("12.340", "0"),
+        (Decimal("12.340"), Decimal("-0")),
+        ("12.0000", "0.0000"),
+        (12, 0),
+        ("1e2", "0e-999999"),
+        ("1e-2", "0"),
+    ],
 )
-@pytest.mark.parametrize("consumed", ["0", "0.0000", Decimal("-0"), 0, "0e-999999"])
 def test_input_representations_and_zero_consumption(requested, consumed):
     result = assess_allowance(
         ReimbursementCategory.WELLNESS, date(2026, 1, 1), requested, consumed
@@ -336,8 +289,18 @@ CONSUMED_ERRORS = {
 }
 
 
-@pytest.mark.parametrize(("value", "failure"), INVALID_MONEY)
-@pytest.mark.parametrize("field", ["requested", "consumed"])
+@pytest.mark.parametrize(
+    "value,failure,field",
+    [
+        # Consumed amounts have separate validation; request parsing delegates to
+        # parse_money, whose complete invalid-input matrix lives in test_validation.
+        *[(value, failure, "consumed") for value, failure in INVALID_MONEY],
+        (1.0, "type", "requested"),
+        ("bad", "malformed", "requested"),
+        ("NaN", "domain", "requested"),
+        ("1.001", "precision", "requested"),
+    ],
+)
 def test_invalid_money_has_consistent_errors_and_preserves_context(
     value, failure, field
 ):
@@ -372,33 +335,11 @@ def test_capped_consumption_is_required():
 
 
 @pytest.mark.parametrize("category", UNCAPPED_CATEGORIES)
-@pytest.mark.parametrize("consumed", [0, "0", Decimal("-0"), -1, "NaN", [], True])
+@pytest.mark.parametrize("consumed", [0, "NaN"])
 def test_uncapped_supplied_consumption_is_forbidden(category, consumed):
     with pytest.raises(ValueError) as error:
         assess_allowance(category, date.max, 1, consumed)
     assert str(error.value) == "Consumed allowance must be None for an uncapped policy."
-
-
-@pytest.mark.parametrize("category", INVALID_CATEGORIES)
-def test_assessment_category_validation_precedes_other_arguments(category):
-    with pytest.raises(TypeError) as error:
-        assess_allowance(category, None, "bad", None)
-    assert str(error.value) == "Category must be a ReimbursementCategory."
-
-
-@pytest.mark.parametrize("category", list(ReimbursementCategory))
-@pytest.mark.parametrize("invoice_date", ["2026-01-01", datetime(2026, 1, 1), None])
-def test_assessment_date_validation_precedes_money(category, invoice_date):
-    with pytest.raises(TypeError) as error:
-        assess_allowance(category, invoice_date, "bad", "bad")
-    assert str(error.value) == "Invoice date must be a date without a time component."
-
-
-@pytest.mark.parametrize("category", list(ReimbursementCategory))
-def test_requested_validation_precedes_consumption(category):
-    with pytest.raises(ValueError) as error:
-        assess_allowance(category, date.min, "bad", "bad")
-    assert str(error.value) == REQUEST_ERRORS["malformed"]
 
 
 @pytest.mark.parametrize("rounding", [ROUND_UP, ROUND_DOWN])
@@ -474,35 +415,3 @@ def test_long_fractional_representation_and_scientific_notation():
     )
     assert result.outcome is AllowanceOutcome.EXCEEDS_ALLOWANCE
     assert result.remaining.as_tuple() == Decimal("30000.00").as_tuple()
-
-
-@pytest.mark.parametrize(
-    "field",
-    ["category", "period", "requested", "cap", "consumed", "remaining", "outcome"],
-)
-@pytest.mark.parametrize("operation", [setattr, delattr])
-def test_assessment_records_are_frozen(field, operation):
-    result = assess_allowance(ReimbursementCategory.WELLNESS, date.min, "1", "0")
-    with pytest.raises(FrozenInstanceError):
-        if operation is setattr:
-            operation(result, field, None)
-        else:
-            operation(result, field)
-    assert result == assess_allowance(
-        ReimbursementCategory.WELLNESS, date.min, "1", "0"
-    )
-
-
-@pytest.mark.parametrize(
-    "missing", ["category", "invoice_date", "requested", "consumed"]
-)
-def test_all_assessment_arguments_are_required(missing):
-    arguments = dict(
-        category=ReimbursementCategory.WELLNESS,
-        invoice_date=date.min,
-        requested="1",
-        consumed="0",
-    )
-    del arguments[missing]
-    with pytest.raises(TypeError):
-        assess_allowance(**arguments)

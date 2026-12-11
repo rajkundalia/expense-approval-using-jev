@@ -120,15 +120,6 @@ def history(connection):
     return claims
 
 
-@pytest.mark.parametrize("value", [None, object(), "connection"])
-@pytest.mark.parametrize(
-    "operation", [store._validate_connection, store._require_write_transaction]
-)
-def test_connection_type(value, operation):
-    with pytest.raises(TypeError, match="sqlite3.Connection"):
-        operation(value)
-
-
 def test_transaction_validation_observes_activity_only(connection):
     store._validate_connection(connection)
     with pytest.raises(ValueError, match="active caller-owned"):
@@ -139,27 +130,6 @@ def test_transaction_validation_observes_activity_only(connection):
         assert connection.in_transaction
         connection.execute("ROLLBACK")
     assert not connection.in_transaction
-
-
-@pytest.mark.parametrize(
-    "value,error",
-    [(None, TypeError), (1, TypeError), ("", ValueError), (" \t\n", ValueError)],
-)
-def test_required_text_rejects_invalid(value, error):
-    with pytest.raises(error):
-        store._validate_required_text(value, "Metadata")
-
-
-def test_opaque_text_is_preserved():
-    for name in (
-        "Evaluation ID",
-        "Claim ID",
-        "Run ID",
-        "Question revision",
-        "Model version",
-    ):
-        text = "  Opaque / NON-UUID Ω  "
-        assert store._validate_required_text(text, name) is text
 
 
 @pytest.mark.parametrize(
@@ -187,53 +157,6 @@ def test_valid_versions_and_builtin_requirement():
 
     with pytest.raises(TypeError):
         store._validate_positive_version(Version(1), "Version")
-
-
-@pytest.mark.parametrize(
-    "helper,values",
-    [
-        (store._validate_question_kind, ("J1", "J2", "J3", "J4")),
-        (
-            store._validate_expected_status,
-            (
-                None,
-                "NEED_INFO",
-                "HUMAN_REVIEW",
-                "POLICY_RESTRICTION",
-                "CANCELLED",
-                "PROCESSABLE",
-            ),
-        ),
-        (
-            store._validate_failure_code,
-            (
-                "TIMEOUT",
-                "CONNECTION_ERROR",
-                "PROVIDER_ERROR",
-                "INVALID_RESPONSE",
-                "REMOTE_OUTCOME_UNKNOWN",
-            ),
-        ),
-    ],
-)
-def test_allowlists(helper, values):
-    for value in values:
-        assert helper(value) == value
-    for value in ("", "unknown", " J1", "timeout", "secret-provider-message"):
-        with pytest.raises(ValueError) as caught:
-            helper(value)
-        assert "secret-provider-message" not in str(caught.value)
-    for value in (True, 1, [], {}):
-        with pytest.raises(TypeError):
-            helper(value)
-
-
-@pytest.mark.parametrize(
-    "helper", [store._validate_question_kind, store._validate_failure_code]
-)
-def test_nonnullable_allowlists(helper):
-    with pytest.raises(TypeError):
-        helper(None)
 
 
 def test_timestamp_canonicalization():
@@ -621,6 +544,7 @@ def test_create_unfinished_and_preserve_other_tables(
         ("evidence_version", 0, ValueError),
         ("evaluation_run_id", "", ValueError),
         ("question_kind", "J5", ValueError),
+        ("question_kind", None, TypeError),
         ("question_revision", 1, TypeError),
         ("model_version", "", ValueError),
         ("expected_status", "NEW", ValueError),

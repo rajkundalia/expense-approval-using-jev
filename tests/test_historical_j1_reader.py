@@ -596,10 +596,13 @@ def test_consistent_deferred_snapshot_across_actual_connections(path, connection
 
 
 @pytest.mark.parametrize(
-    "stage", ["_read_evidence", "_read_attempt", "_read_request_snapshot"]
-)
-@pytest.mark.parametrize(
-    "error_type", [OverflowError, RecursionError, MemoryError, RuntimeError]
+    "stage,error_type",
+    [
+        ("_read_evidence", OverflowError),
+        ("_read_attempt", MemoryError),
+        ("_read_request_snapshot", RecursionError),
+        ("_read_request_snapshot", RuntimeError),
+    ],
 )
 def test_unexpected_failures_propagate_unchanged_and_leave_caller_transaction_owned(
     connection, monkeypatch, stage, error_type

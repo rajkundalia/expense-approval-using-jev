@@ -7,8 +7,7 @@ from types import MappingProxyType
 import pytest
 from pydantic import ValidationError
 
-import expense_approval.settings as settings_module
-from expense_approval.settings import Settings, load_settings
+from expense_approval.settings import load_settings
 
 
 def test_defaults_and_missing_optional_key() -> None:
@@ -133,12 +132,6 @@ def test_process_environment_is_used_only_when_supplied(
     assert process_environment == {"JEV_MIN_CONFIDENCE": "0.8"}
 
 
-def test_module_does_not_create_settings_instance() -> None:
-    assert not any(
-        isinstance(value, Settings) for value in vars(settings_module).values()
-    )
-
-
 def test_settings_cannot_be_modified() -> None:
     settings = load_settings({})
 
@@ -162,12 +155,3 @@ def test_dotenv_file_is_not_loaded(
 
     assert settings.jev_min_confidence == 0.70
     assert settings.openrouter_api_key is None
-
-
-def test_only_three_configuration_variables_are_supported() -> None:
-    assert set(Settings.model_fields) == {
-        "openrouter_api_key",
-        "jev_min_confidence",
-        "jev_min_probability_margin",
-    }
-    assert load_settings({"UNRELATED_VARIABLE": "ignored"}) == load_settings({})

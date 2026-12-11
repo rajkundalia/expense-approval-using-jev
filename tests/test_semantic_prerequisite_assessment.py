@@ -89,8 +89,19 @@ def unreachable(*args, **kwargs):
     pytest.fail("An earlier result must not reach this stage")
 
 
-@pytest.mark.parametrize("kind", ["J1", "J2"])
-@pytest.mark.parametrize("retry_state", [None, "same", "transition"])
+# The SQL-only J2 transition fixture has no M16 issuer and is not eligible.
+# Real J2 transitions and their origin rejection are covered by J2 application
+# and final-processing recovery tests; do not fake that authority here.
+@pytest.mark.parametrize(
+    "kind,retry_state",
+    [
+        ("J1", None),
+        ("J2", None),
+        ("J1", "same"),
+        ("J2", "same"),
+        ("J1", "transition"),
+    ],
+)
 def test_fresh_and_retry_initial_admission_preserve_full_provenance(
     connection, monkeypatch, kind, retry_state
 ):
@@ -148,7 +159,16 @@ def test_fresh_and_retry_initial_admission_preserve_full_provenance(
 
 
 @pytest.mark.parametrize("kind", ["J1", "J2"])
-@pytest.mark.parametrize("response_reason", list(RequestReason))
+# A synthetic semantic question cannot authorize a fresh response after M16.
+# Production clarification/response/finalization tests cover that valid path.
+@pytest.mark.parametrize(
+    "response_reason",
+    [
+        reason
+        for reason in RequestReason
+        if reason is not RequestReason.SEMANTIC_CLARIFICATION
+    ],
+)
 def test_accepted_final_response_is_integrated_without_reconsumption(
     connection, kind, response_reason
 ):
@@ -633,19 +653,18 @@ def test_historical_integrity_is_reached_only_for_j2(connection, kind):
             )
 
 
-@pytest.mark.parametrize("stage", ["build_semantic_request", "resolve_historical_j1"])
 @pytest.mark.parametrize(
-    "error_type",
+    "stage,error_type",
     [
-        ValueError,
-        TypeError,
-        RuntimeError,
-        OverflowError,
-        RecursionError,
-        MemoryError,
-        sqlite3.OperationalError,
-        InvalidSemanticDefinition,
-        MalformedHistoricalJ1History,
+        ("build_semantic_request", ValueError),
+        ("build_semantic_request", TypeError),
+        ("build_semantic_request", InvalidSemanticDefinition),
+        ("resolve_historical_j1", MalformedHistoricalJ1History),
+        ("resolve_historical_j1", RuntimeError),
+        ("resolve_historical_j1", OverflowError),
+        ("resolve_historical_j1", RecursionError),
+        ("resolve_historical_j1", MemoryError),
+        ("resolve_historical_j1", sqlite3.OperationalError),
     ],
 )
 def test_later_stage_exceptions_preserve_identity_and_pending_work(

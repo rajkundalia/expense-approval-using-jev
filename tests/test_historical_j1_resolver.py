@@ -635,22 +635,13 @@ def test_public_resolver_consistent_snapshot_after_concurrent_commit(path, conne
 
 
 @pytest.mark.parametrize(
-    "stage",
+    "stage,exception",
     [
-        "_read_history",
-        "_select_candidate",
-        "_compatible_request",
-        "interpret_semantic_response",
-    ],
-)
-@pytest.mark.parametrize(
-    "exception",
-    [
-        OverflowError,
-        RecursionError,
-        MemoryError,
-        RuntimeError,
-        sqlite3.OperationalError,
+        ("_read_history", sqlite3.OperationalError),
+        ("_select_candidate", RuntimeError),
+        ("_compatible_request", OverflowError),
+        ("interpret_semantic_response", RecursionError),
+        ("interpret_semantic_response", MemoryError),
     ],
 )
 def test_unexpected_failures_escape_unchanged_without_writes(

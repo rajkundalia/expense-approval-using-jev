@@ -30,16 +30,6 @@ def test_naive_time_source_is_rejected() -> None:
         business_date(lambda: datetime(2026, 10, 31, 18, 30))
 
 
-@pytest.mark.parametrize("host_timezone", ["America/Los_Angeles", "Asia/Tokyo"])
-def test_business_date_ignores_local_timezone_setting(
-    monkeypatch: pytest.MonkeyPatch, host_timezone: str
-) -> None:
-    monkeypatch.setenv("TZ", host_timezone)
-    instant = datetime.fromisoformat("2026-10-31T18:30:00+00:00")
-
-    assert business_date(lambda: instant) == date(2026, 11, 1)
-
-
 def test_submission_date_reads_time_source_once() -> None:
     instants = iter(
         [

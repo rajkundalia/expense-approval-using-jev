@@ -514,16 +514,13 @@ def test_wal_snapshot_remains_consistent_after_other_connection_changes_context(
 
 
 @pytest.mark.parametrize(
-    "stage", ["_current_evidence", "_read_contexts", "_read_admission"]
-)
-@pytest.mark.parametrize(
-    "error",
+    "stage,error",
     [
-        OverflowError,
-        RecursionError,
-        MemoryError,
-        RuntimeError,
-        sqlite3.OperationalError,
+        ("_current_evidence", sqlite3.OperationalError),
+        ("_read_contexts", OverflowError),
+        ("_read_contexts", RecursionError),
+        ("_read_admission", MemoryError),
+        ("_read_admission", RuntimeError),
     ],
 )
 def test_unexpected_failure_identity_no_writes_or_transaction_changes(

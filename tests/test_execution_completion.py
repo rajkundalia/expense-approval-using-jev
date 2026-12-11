@@ -332,7 +332,16 @@ def test_completion_observation_and_stale_disposition_preserve_all_claim_state(
         )
 
 
-@pytest.mark.parametrize("reason", list(RequestReason))
+# SQL-only semantic questions lack the required M16 issuer provenance.
+# Valid semantic response admission/capture is covered through real J2 producers.
+@pytest.mark.parametrize(
+    "reason",
+    [
+        reason
+        for reason in RequestReason
+        if reason is not RequestReason.SEMANTIC_CLARIFICATION
+    ],
+)
 def test_completion_preserves_counted_response_context_and_consumption(
     connection, reason
 ):

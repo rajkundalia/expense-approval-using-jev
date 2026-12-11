@@ -1,6 +1,8 @@
 """Deterministic policy checks only. No simulated Jev answers or network calls."""
 
+import os
 import unittest
+from unittest.mock import patch
 
 from experiments.category_validation.experiment import CASES, CATEGORIES, choice_question, gate, noul_question, redact, sdk_evidence
 
@@ -26,13 +28,12 @@ class ExperimentTests(unittest.TestCase):
                          ["iPhone", "iPad", "Garmin", "AirPods", "Premium Lifestyle Subscription"])
         self.assertTrue(all(set(c) == {"description", "selected_category", "hypothesis"} for c in CASES))
 
-    def test_redaction_of_real_key_if_present(self):
-        import os
-        key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-        if key:
-            self.assertEqual(redact({"body": [key]}), {"body": ["[REDACTED]"]})
-        else:
-            self.assertEqual(redact({"body": ["ordinary data"]}), {"body": ["ordinary data"]})
+    def test_redaction_uses_synthetic_key(self):
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "synthetic-redaction-key"}):
+            self.assertEqual(
+                redact({"body": ["upstream echoed synthetic-redaction-key", "ordinary data"]}),
+                {"body": ["upstream echoed [REDACTED]", "ordinary data"]},
+            )
 
 
 if __name__ == "__main__":

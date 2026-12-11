@@ -341,12 +341,9 @@ def test_type_guards_precede_database_access(connection, bad):
     connection.set_trace_callback(None)
 
 
-@pytest.mark.parametrize("category", list(Category))
-def test_connection_type_guard_applies_to_every_category(category):
-    with pytest.raises(TypeError, match="^Connection must be a sqlite3.Connection\\.$"):
-        composition.assess_candidate_allowance(
-            None, candidate=candidate(reimbursement_category=category)
-        )
+def test_connection_type_guard_precedes_category_branching():
+    with pytest.raises(TypeError, match="Connection must be a sqlite3.Connection"):
+        composition.assess_candidate_allowance(None, candidate=candidate())
 
 
 @pytest.mark.parametrize("invoice_date", [date.min, date.max])

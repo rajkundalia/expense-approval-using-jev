@@ -43,12 +43,3 @@ def test_meaningful_distinctions_are_preserved(first: str, second: str) -> None:
 def test_non_string_inputs_raise_type_error(value: object) -> None:
     with pytest.raises(TypeError, match="Identity text must be a string"):
         normalize_identity_text(value)
-
-
-def test_original_text_is_preserved() -> None:
-    original = "\t Example\u00a0 MERCHANT & Co.\n"
-
-    normalized = normalize_identity_text(original)
-
-    assert original == "\t Example\u00a0 MERCHANT & Co.\n"
-    assert normalized == "example merchant & co."

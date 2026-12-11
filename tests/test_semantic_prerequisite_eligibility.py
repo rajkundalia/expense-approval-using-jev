@@ -184,7 +184,16 @@ def test_accepted_date_ineligibility_is_integrity_failure_even_for_terminal_targ
             assess(connection, result.claim_id)
 
 
-@pytest.mark.parametrize("reason", list(RequestReason))
+# SQL-only semantic questions lack the required M16 issuer provenance.
+# Valid semantic response admission/capture is covered through real J2 producers.
+@pytest.mark.parametrize(
+    "reason",
+    [
+        reason
+        for reason in RequestReason
+        if reason is not RequestReason.SEMANTIC_CLARIFICATION
+    ],
+)
 def test_accepted_final_response_is_evaluated_without_recounting_or_limit_rejection(
     connection, reason
 ):

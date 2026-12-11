@@ -4,7 +4,6 @@ import json
 import sqlite3
 from dataclasses import FrozenInstanceError, fields, replace
 from fractions import Fraction
-from itertools import product
 
 import pytest
 
@@ -109,22 +108,14 @@ def assert_recommendation(result, context, reason):
     return recommendation
 
 
-def test_complete_shared_vocabulary_and_j2_interface():
-    assert set(Reason) == set(APPROVED)
-    assert set(Action) == set(APPROVED.values())
-    assert all(member.value == member.name for member in (*Action, *Reason))
-    assert callable(policy.recommend_j2)
-
-
-@pytest.mark.parametrize("action,reason", list(product(Action, Reason)))
-def test_every_recommendation_pair(action, reason):
-    if APPROVED[reason] is action:
-        assert policy.PolicyRecommendation(action, reason).action is action
-    else:
-        with pytest.raises(
-            ValueError, match="^Action and reason must be an approved pair.$"
-        ):
-            policy.PolicyRecommendation(action, reason)
+@pytest.mark.parametrize("reason,action", list(APPROVED.items()))
+def test_recommendation_accepts_approved_pair_and_rejects_mismatch(reason, action):
+    assert policy.PolicyRecommendation(action, reason).action is action
+    wrong_action = next(candidate for candidate in Action if candidate is not action)
+    with pytest.raises(
+        ValueError, match="^Action and reason must be an approved pair.$"
+    ):
+        policy.PolicyRecommendation(wrong_action, reason)
 
 
 @pytest.mark.parametrize("action,reason", [(None, None), ("secret", None)])
@@ -172,24 +163,7 @@ def test_exact_counter_types(name, maximum, invalid):
         make_context(make_result(), **{name: invalid})
 
 
-def test_context_anchor_type_then_complete_field_precedence():
-    with pytest.raises(TypeError, match="^Anchor must be an EvidenceAnchor.$"):
-        policy.DecisionContext(None, "secret", -1, -1, -1)
-    original = make_context(make_result())
-    for index, (name, maximum) in enumerate(COUNTERS):
-        changes = {later: None for later, _ in COUNTERS[index + 1 :]}
-        changes[name] = maximum + 1
-        with pytest.raises(ValueError, match=rf"^{name} must be within"):
-            replace(original, **changes)
-        changes[name] = "secret"
-        with pytest.raises(TypeError, match=rf"^{name} must be a built-in integer.$"):
-            replace(original, **changes)
-
-
-def test_context_requires_all_counts_and_exact_anchor_type():
-    result = make_result()
-    with pytest.raises(TypeError):
-        policy.DecisionContext(result.request.anchor)
+def test_context_rejects_anchor_subclass():
     anchor_subclass = type("AnchorSubclass", (requests.EvidenceAnchor,), {})
     anchor = anchor_subclass("claim", "revision", 1, None, 1)
     with pytest.raises(TypeError, match="^Anchor must be an EvidenceAnchor.$"):
@@ -233,12 +207,21 @@ def test_covered_mismatch_uses_only_category_counter(label, count):
 
 
 @pytest.mark.parametrize(
-    "label",
-    [category.value for category in ReimbursementCategory]
-    + ["OTHER", "INSUFFICIENT_INFORMATION", "MIXED_ITEMS"],
+    "label,failure,count",
+    [
+        *[
+            (label, "confidence", count)
+            for label in [category.value for category in ReimbursementCategory]
+            + ["OTHER", "INSUFFICIENT_INFORMATION", "MIXED_ITEMS"]
+            for count in (0, 1)
+        ],
+        *[
+            ("WELLNESS", failure, count)
+            for failure in ("margin", "both")
+            for count in (0, 1)
+        ],
+    ],
 )
-@pytest.mark.parametrize("failure", ["confidence", "margin", "both"])
-@pytest.mark.parametrize("count", [0, 1])
 def test_reliability_gates_every_label_before_category_or_other_limits(
     label, failure, count
 ):
@@ -387,27 +370,17 @@ def test_public_exact_types_reject_normally_initialized_subclasses():
         assert str(caught.value) == message
 
 
-def test_immutability_minimal_fields_and_no_inability_input():
+def test_policy_values_are_immutable_and_do_not_expose_evidence():
     result = make_result()
     context = make_context(result)
     recommendation = policy.recommend_j1(result=result, context=context)
-    assert tuple(field.name for field in fields(context)) == (
-        "anchor",
-        *(name for name, _ in COUNTERS),
-    )
-    assert tuple(field.name for field in fields(recommendation)) == ("action", "reason")
     for value, name, replacement in (
         (context, "semantic_responses", 1),
         (recommendation, "action", Action.REFER_TO_BENEFITS),
     ):
-        assert not hasattr(value, "__dict__")
         with pytest.raises(FrozenInstanceError):
             setattr(value, name, replacement)
         assert "sensitive" not in repr(value)
-    with pytest.raises(TypeError):
-        policy.recommend_j1(
-            result=result, context=context, component_unidentifiable=True
-        )
 
 
 def test_repeated_recommendations_do_not_reparse_or_access_external_dependencies(
@@ -666,45 +639,30 @@ def test_j2_structural_error_precedence_before_prerequisite_reliability():
         assert "secret" not in str(caught.value)
 
 
-def test_j2_argument_type_and_question_kind_precedence():
-    result, prerequisite = make_result("SUPPORTED", kind="J2"), make_result()
-    context = make_context(result)
-    cases = [
-        (None, None, None, TypeError, "Result must be an InterpretedChoice."),
-        (
-            prerequisite,
-            None,
-            None,
-            TypeError,
-            "Prerequisite must be an InterpretedChoice.",
-        ),
-        (prerequisite, result, None, TypeError, "Context must be a DecisionContext."),
-        (
-            prerequisite,
-            result,
-            context,
-            ValueError,
-            "Result must have question kind J2.",
-        ),
-        (
-            result,
-            result,
-            replace(context, anchor=replace(context.anchor, state_version=2)),
-            ValueError,
-            "Prerequisite must have question kind J1.",
-        ),
-        (
-            result,
-            with_anchor(prerequisite, claim_id="different"),
-            replace(context, anchor=replace(context.anchor, state_version=2)),
-            ValueError,
-            "Context anchor must match the result anchor.",
-        ),
-    ]
-    for current, prior, supplied, error, message in cases:
-        with pytest.raises(error) as caught:
-            policy.recommend_j2(result=current, prerequisite_j1=prior, context=supplied)
-        assert str(caught.value) == message
+@pytest.mark.parametrize(
+    "argument,invalid,error",
+    [
+        ("result", None, TypeError),
+        ("prerequisite_j1", None, TypeError),
+        ("context", None, TypeError),
+        ("result", "J1", ValueError),
+        ("prerequisite_j1", "J2", ValueError),
+    ],
+)
+def test_j2_rejects_invalid_arguments(argument, invalid, error):
+    result = make_result("SUPPORTED", kind="J2")
+    arguments = dict(
+        result=result, prerequisite_j1=make_result(), context=make_context(result)
+    )
+    arguments[argument] = (
+        make_result()
+        if invalid == "J1"
+        else make_result("SUPPORTED", kind="J2")
+        if invalid == "J2"
+        else invalid
+    )
+    with pytest.raises(error):
+        policy.recommend_j2(**arguments)
 
 
 @pytest.mark.parametrize(

@@ -702,9 +702,14 @@ def test_no_open_obligation_cannot_accept_a_counted_response(connection, action)
         assert result.after == result.before
 
 
-@pytest.mark.parametrize("reason", REASONS)
 @pytest.mark.parametrize(
-    "eligibility", ["exhausted", "wrong_action", "no_obligation", "eligible"]
+    "reason,eligibility",
+    [
+        *[(reason, "exhausted") for reason in REASONS],
+        *[(reason, "eligible") for reason in REASONS],
+        (RequestReason.SEMANTIC_CLARIFICATION, "wrong_action"),
+        (RequestReason.SEMANTIC_CLARIFICATION, "no_obligation"),
+    ],
 )
 def test_counted_eligibility_precedes_structural_validation(
     connection, reason, eligibility
