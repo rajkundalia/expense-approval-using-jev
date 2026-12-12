@@ -16,6 +16,7 @@ from test_semantic_prerequisite_reader import admit
 from test_semantic_prerequisite_retry import response
 
 from expense_approval import claim_orchestration as app
+from expense_approval import employee_actions
 from expense_approval.claim_changes import cancel_claim
 from expense_approval.claim_store import get_claim
 from expense_approval.database import (
@@ -24,6 +25,7 @@ from expense_approval.database import (
     write_transaction,
 )
 from expense_approval.final_processing import read_final_processing
+from expense_approval.revision_context import read_active_revision_context
 from expense_approval.semantic_provider import ProviderResult
 from expense_approval.settings import Settings
 
@@ -379,3 +381,82 @@ def test_j2_only_replay_keeps_unoccupied_j1_slots_unused(connection, provider, c
     )
     assert replay.stop is app.ProgressStop.HISTORICAL_REPLAY
     assert len(provider.calls) == calls == 1
+
+
+def test_inability_referral_stops_progression_until_committed_superseding_correction(
+    connection, provider, clock
+):
+    c = connection
+    provider.respond = staticmethod(
+        lambda request: label_response(request, "MIXED_ITEMS")
+    )
+    initial = submit(c, clock)
+    issued = initial.stages[0].application.record
+    with write_transaction(c):
+        referral = employee_actions.report_component_inability(
+            c,
+            operation_id=str(uuid4()),
+            target=issued.after.anchor,
+            context_event_id=issued.issued_context_event_id,
+            kind=employee_actions.ComponentInabilityKind.INSEPARABLE_BUNDLE,
+            occurred_at=clock(),
+        ).record
+    executions = c.execute(
+        "SELECT count(*) FROM semantic_execution_admissions"
+    ).fetchone()[0]
+    stopped = app.progress_claim(
+        c,
+        target=referral.after.anchor,
+        admission_operation_id=initial.admission.operation_id,
+        plan=plan(),
+        settings=SETTINGS,
+        clock=clock,
+    )
+    assert stopped.stop is app.ProgressStop.DECIDED
+    assert stopped.reason == "NO_EVALUATION_OBLIGATION" and stopped.stages == ()
+    assert (
+        employee_actions.benefits_team_guidance(
+            status=referral.after.anchor.status, reason_code=referral.after.reason_code
+        )
+        == "Please get in touch with the Benefits Team."
+    )
+
+    with write_transaction(c):
+        insufficient = attempt(
+            c,
+            referral.issued_context_event_id,
+            referral.context_after,
+            raw_input=payload(invoice_item_amount="1100"),
+            occurred_at=clock(),
+        )
+    still_stopped = progress(c, insufficient, clock)
+    assert still_stopped.stop is app.ProgressStop.DECIDED
+    assert still_stopped.reason == "NO_EVALUATION_OBLIGATION"
+    assert still_stopped.stages == () and len(provider.calls) == 1
+    assert (
+        c.execute("SELECT count(*) FROM semantic_execution_admissions").fetchone()[0]
+        == executions
+    )
+
+    with write_transaction(c):
+        carried = read_active_revision_context(
+            c, claim_id=insufficient.claim_id, context_event_id=insufficient.event_id
+        ).context
+        superseding = attempt(
+            c,
+            insufficient.event_id,
+            carried,
+            raw_input=payload(
+                invoice_item_name="Gym shoes", invoice_item_amount="1100"
+            ),
+            occurred_at=clock(),
+        )
+    provider.respond = staticmethod(
+        lambda request: ProviderResult(response_json=response(request))
+    )
+    completed = progress(c, superseding, clock)
+    assert completed.reason == "FINAL_CHECKS_PASSED"
+    assert completed.preflight.outcome.value == "ELIGIBLE"
+    assert [request.question_kind for request in provider.calls] == ["J1", "J1", "J2"]
+    assert get_claim(c, superseding.claim_id)["status"] == "PROCESSABLE"
+    assert completed.finalization.record.after.counters == referral.after.counters

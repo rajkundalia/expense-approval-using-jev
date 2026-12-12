@@ -527,3 +527,59 @@ def test_amount_formatting_only_preserves_referral_in_admission_and_history(
             raw_input=raw_for(reopened, context, invoice_item_amount="1200.00"),
         )
         assert replay.replayed and replay.after == accepted.after
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "TECHNICAL_FAILURE",
+        "J1_UNCERTAIN_LIMIT_REACHED",
+        "J1_RELIABLE_ITEM_LIMIT_REACHED",
+        "J1_CATEGORY_LIMIT_REACHED",
+        "J2_INCONSISTENT",
+        "J2_SEMANTIC_LIMIT_REACHED",
+        "EMPLOYEE_COMPONENT_INABILITY",
+    ],
+)
+def test_guidance_covers_approved_referral_reasons(reason):
+    assert app.benefits_team_guidance(status="HUMAN_REVIEW", reason_code=reason) == (
+        "Please get in touch with the Benefits Team."
+    )
+
+
+@pytest.mark.parametrize(
+    "status,reason",
+    [
+        ("NEED_INFO", app.REASON),
+        ("CANCELLED", app.REASON),
+        (None, None),
+        ("HUMAN_REVIEW", "NO_EVALUATION_OBLIGATION"),
+        ("HUMAN_REVIEW", None),
+    ],
+)
+def test_guidance_requires_referral_status_and_recognized_reason(status, reason):
+    assert app.benefits_team_guidance(status=status, reason_code=reason) is None
+
+
+@pytest.mark.parametrize("technical", [True, False])
+def test_produced_technical_and_semantic_referrals_have_guidance(connection, technical):
+    c = connection
+    source = j2_fixtures.captured(
+        c, **({"failure": "TIMEOUT"} if technical else {"label": "INCONSISTENT"})
+    )
+    with write_transaction(c):
+        result = j2_fixtures.apply(c, source)
+        historical = result.record.after
+        current = get_claim(c, historical.anchor.claim_id)
+        assert historical.reason_code == (
+            "TECHNICAL_FAILURE" if technical else "J2_INCONSISTENT"
+        )
+        assert (
+            app.benefits_team_guidance(
+                status=historical.anchor.status, reason_code=historical.reason_code
+            )
+            == app.benefits_team_guidance(
+                status=current["status"], reason_code=current["reason_code"]
+            )
+            == "Please get in touch with the Benefits Team."
+        )

@@ -3007,3 +3007,87 @@ explicit inability reporting), J3/J4 runtime, FastAPI and UI integration remain
 outside this checkpoint. Benefits Team guidance is a referral; an actual Benefits
 Team review portal/workflow remains excluded from V1. Documentation restructuring
 remains deferred.
+
+
+### Milestone 20 — Remaining employee workflows
+
+`expense_approval.employee_actions` adds explicit component inability reporting:
+
+```python
+report_component_inability(connection, *, operation_id, target,
+                           context_event_id, kind, occurred_at)
+read_component_inability(connection, *, operation_id)
+benefits_team_guidance(*, status, reason_code)
+```
+
+An explicit report concerns an unidentifiable eligible component, an unknown
+actual component amount, or an inseparable bundle. Missing information or a model
+label alone never establishes inability. Current `NEED_INFO` and `HUMAN_REVIEW`
+claims require their exact evidence anchor and corroborated current context; no
+matching open correction obligation is required. Unrelated obligations, awaiting
+evaluation and existing referrals can receive the report. Initial undecided and
+terminal claims cannot; stale/inapplicable requests are audit-only.
+
+A successful report records `HUMAN_REVIEW / EMPLOYEE_COMPONENT_INABILITY`, advances
+state once, clears the current question pointer and establishes
+`NO_EMPLOYEE_ACTION` without a current obligation or response consumption. Accepted
+evidence/version, identity, financial amounts, original submission and all four
+counters remain unchanged. Earlier questions, contexts and accepted-response
+history are retained. The action consumes/reserves no allowance and performs no
+semantic execution or invented allocation.
+
+Use caller-owned `write_transaction()` for reporting and a caller-owned snapshot
+for reading. The guarded update, versioned receipt and successor context are
+atomic and provisional until outer commit. Stable UUID4 operation IDs bind the
+full target, context assertion and kind. Equivalent replay returns the original
+historical result/time without writes or renewed authority; invocation time is
+metadata, excluded from replay identity. Conflicting reuse fails.
+`ALREADY_REFERRED` records an audit-only report and does not replace the active
+report's kind, identity or evidence baseline.
+
+Ordinary corrections use existing `admit_claim_revision()` validation. Compare the
+latest accepted candidate against the original active report-bound evidence,
+following the corroborated predecessor-context chain:
+
+| Inability kind | Evidence changes that supersede the report |
+|---|---|
+| `COMPONENT_UNIDENTIFIABLE` | Item name changes |
+| `COMPONENT_AMOUNT_UNIDENTIFIABLE` | Item amount changes numerically |
+| `INSEPARABLE_BUNDLE` | Both item name and item amount change |
+
+Insufficient or unrelated accepted corrections preserve the referral and
+`NO_EMPLOYEE_ACTION`; successive revisions can supply the required changes.
+Restoring an original value removes its contribution. Formatting-only amount
+changes do not qualify, and failed corrections contribute nothing. Existing
+allowance-failure restriction behavior remains unchanged.
+
+An ordinary correction may explicitly pass
+`resolves_inability_operation_id=<active report operation ID>` to confirm that its
+submitted evidence resolves that exact inability, even with unchanged values.
+The assertion undergoes existing deterministic validation, participates in durable
+request identity/replay, and is corroborated historically. A wrong, superseded or
+inapplicable report binding is rejected; omitting the assertion preserves existing
+behavior. Supersession permits renewed evaluation, never semantic eligibility,
+allocation verification or payment authorization, and never restores counters.
+
+Existing cancellation remains available from the referral. For a valid
+superseding correction, commit revision admission before explicitly calling
+`progress_claim()` with its exact accepted anchor and admission operation ID.
+Fresh progression cannot dispatch through an applicable inability referral or an
+insufficient correction. Admission/history replay cannot resume execution; existing
+M19 retry, execution and no-resumption boundaries remain unchanged.
+
+The pure guidance helper returns exactly "Please get in touch with the Benefits
+Team." for `HUMAN_REVIEW` with `TECHNICAL_FAILURE`,
+`J1_UNCERTAIN_LIMIT_REACHED`, `J1_RELIABLE_ITEM_LIMIT_REACHED`,
+`J1_CATEGORY_LIMIT_REACHED`, `J2_INCONSISTENT`, `J2_SEMANTIC_LIMIT_REACHED` or
+`EMPLOYEE_COMPONENT_INABILITY`; otherwise it returns `None`. Callers supply the
+relevant current or historical claim status/reason, not an orchestration stop
+code. Guidance reads no database, grants no action permission and changes no
+historical receipts.
+
+FastAPI/UI exposure and J3/J4 runtime remain deferred. Automatic retries,
+interrupted-attempt reconciliation, historical handoff resumption, historical J2
+reuse and cross-command deduplication remain deferred. Actual Benefits Team
+case processing/portal and payments remain outside V1. Application-wide README
+restructuring remains deferred.

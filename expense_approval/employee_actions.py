@@ -1,9 +1,10 @@
-"""Explicit employee component inability; no semantic execution or guidance."""
+"""Explicit employee component inability and pure Benefits Team guidance."""
 
 from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 
+from expense_approval.decision_policy import PolicyReason
 from expense_approval.revision_admission import RevisionState, _operation_id, _text
 from expense_approval.revision_context import ContextMode, RevisionContext
 from expense_approval.semantic_requests import EvidenceAnchor
@@ -200,3 +201,24 @@ def read_component_inability(
     from expense_approval._employee_action_store import read
 
     return read(connection, operation_id)
+
+
+def benefits_team_guidance(
+    *, status: str | None, reason_code: str | None
+) -> str | None:
+    """Describe a current/historical referral; never grant action permission.
+
+    Pass the claim's status and reason, not an orchestration stop code. This
+    helper reads no persistence and does not modify receipts or lifecycle state.
+    """
+    if status == "HUMAN_REVIEW" and reason_code in (
+        "TECHNICAL_FAILURE",
+        PolicyReason.J1_UNCERTAIN_LIMIT_REACHED,
+        PolicyReason.J1_RELIABLE_ITEM_LIMIT_REACHED,
+        PolicyReason.J1_CATEGORY_LIMIT_REACHED,
+        PolicyReason.J2_INCONSISTENT,
+        PolicyReason.J2_SEMANTIC_LIMIT_REACHED,
+        REASON,
+    ):
+        return "Please get in touch with the Benefits Team."
+    return None
