@@ -311,6 +311,7 @@ def admit_claim_revision(
     context_event_id: str,
     raw_input: dict[str, object],
     occurred_at: datetime,
+    resolves_inability_operation_id: str | None = None,
 ) -> RevisionAdmissionResult:
     """Admit or replay a correction/response in caller-owned BEGIN IMMEDIATE.
 
@@ -321,6 +322,10 @@ def admit_claim_revision(
     return the immutable original result with replayed=True, without current-state
     checks, financial reassessment or writes. Replayed history grants no present
     execution authority.
+
+    resolves_inability_operation_id explicitly confirms that this ordinary
+    correction resolves the exact active component inability report, even with
+    unchanged values. It is durable request identity, not execution permission.
     """
     # Context imports these value contracts. Import execution only on invocation
     # so existing imports of either public module remain independent.
@@ -337,4 +342,5 @@ def admit_claim_revision(
         context_event_id=context_event_id,
         raw_input=raw_input,
         occurred_at=occurred_at,
+        resolves_inability_operation_id=resolves_inability_operation_id,
     )

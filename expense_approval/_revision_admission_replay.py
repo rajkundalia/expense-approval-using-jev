@@ -44,6 +44,7 @@ from expense_approval.revision_admission import (
     RevisionOutcome,
     RevisionReason,
     RevisionState,
+    _operation_id,
     _text,
 )
 from expense_approval.revision_context import (
@@ -364,6 +365,21 @@ def _receipt_context_consistency(
             or request["context_event_id"] != result.context_before_event_id
         ):
             raise ValueError("Invalid admission context transition.")
+        resolution = request.get("resolves_inability_operation_id")
+        if resolution is not None and context is not None:
+            from expense_approval._employee_action_store import active_report
+
+            inability = active_report(
+                connection, result.context_before_event_id, context
+            )
+            if (
+                result.action is not RevisionAction.ORDINARY_CORRECTION
+                or inability is None
+                or inability.command.operation_id != resolution
+            ):
+                raise ValueError(
+                    "Resolution assertion does not identify the active report."
+                )
         successor = check(read_context, receipt["context_after"])
         if successor is not None and (
             successor.state != after
@@ -555,7 +571,7 @@ def _historical_consistency(
         ):
             raise ValueError("Uncontrolled structural diagnostic.")
     if context is not None or not mutates:
-        check(_rejection_context, result, request, context)
+        check(_rejection_context, connection, result, request, context)
         check(_context_availability, connection, result, context)
         check(
             _validate_candidate_diagnostics,
@@ -706,6 +722,7 @@ def _accepted_applicability(
 
 
 def _rejection_context(
+    connection: sqlite3.Connection,
     result: RevisionAdmissionResult,
     request: dict[str, Any],
     context: RevisionContext | None,
@@ -742,6 +759,23 @@ def _rejection_context(
             RevisionReason.RESPONSE_OPPORTUNITY_EXHAUSTED,
             RevisionReason.ACTION_CONTEXT_MISMATCH,
         ):
+            resolution = request.get("resolves_inability_operation_id")
+            if (
+                resolution is not None
+                and reason is RevisionReason.ACTION_CONTEXT_MISMATCH
+            ):
+                from expense_approval._employee_action_store import active_report
+
+                inability = active_report(
+                    connection, result.context_before_event_id, context
+                )
+                if (
+                    result.action is RevisionAction.ORDINARY_CORRECTION
+                    and inability is not None
+                    and inability.command.operation_id == resolution
+                ):
+                    raise ValueError("Applicable resolution recorded as inapplicable.")
+                return
             assessed = _assess_counted_action_eligibility(
                 context=context, action=result.action
             )
@@ -929,7 +963,14 @@ def _corroborate_revision_receipt(
         raise ValueError("Invalid revision receipt format.")
     _integer(receipt["version"], 1)
     original = receipt["request"]
-    _members(original, _REQUEST)
+    _members(
+        original,
+        (*_REQUEST, "resolves_inability_operation_id")
+        if "resolves_inability_operation_id" in original
+        else _REQUEST,
+    )
+    if "resolves_inability_operation_id" in original:
+        _operation_id(original["resolves_inability_operation_id"])
     _text(original["claim_id"])
     _text(original["context_event_id"])
     RevisionAction(original["action"])
@@ -982,6 +1023,8 @@ def replay_revision(
         original[name] != request[name]
         for name in _REQUEST
         if name != "raw_evidence_json"
+    ) or original.get("resolves_inability_operation_id") != request.get(
+        "resolves_inability_operation_id"
     ):
         raise OperationIdConflict("Operation ID identifies different request metadata.")
     if incomplete or _capture(request["raw_evidence_json"]):

@@ -766,14 +766,32 @@ def _verify_transition(
         ):
             raise ValueError("Invalid restriction context transition.")
         return
+    preserved_inability = (
+        current.mode is ContextMode.NO_EMPLOYEE_ACTION
+        and before.reason_code == after.reason_code == "EMPLOYEE_COMPONENT_INABILITY"
+        and previous.mode is ContextMode.NO_EMPLOYEE_ACTION
+    )
     if (
         current.mode
         not in (ContextMode.OPEN_EMPLOYEE_ACTION, ContextMode.AWAITING_EVALUATION)
-        or after.anchor.evidence_version != before.anchor.evidence_version + 1
+        and not preserved_inability
+    ) or (
+        after.anchor.evidence_version != before.anchor.evidence_version + 1
         or after.anchor.revision_id == before.anchor.revision_id
         or after.anchor.status != before.anchor.status
     ):
         raise ValueError("Invalid admitted context transition.")
+    if before.reason_code == "EMPLOYEE_COMPONENT_INABILITY":
+        from expense_approval._employee_action_store import validate_revision_transition
+
+        check(
+            validate_revision_transition,
+            connection,
+            event,
+            current,
+            previous,
+            read_fields,
+        )
     counter = None
     if current.mode is ContextMode.OPEN_EMPLOYEE_ACTION:
         if (
@@ -901,6 +919,13 @@ def _verify_context_record(
             raise ValueError("Invalid semantic decision provenance.")
         if decided is None:
             check(_unsupported_context)
+    if (
+        event["event_kind"] == CONTEXT_ESTABLISHED
+        and context.state.reason_code == "EMPLOYEE_COMPONENT_INABILITY"
+    ):
+        from expense_approval._employee_action_store import verify_origin
+
+        check(verify_origin, connection, event["event_id"], context)
     from expense_approval._j2_application_origin import verify_recognized_origin
 
     j2_origin_proven = check(verify_recognized_origin, connection, event, context)

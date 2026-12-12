@@ -403,6 +403,7 @@ def _admit_fresh_revision(
     context_event_id: str,
     raw_input: dict[str, object],
     occurred_at: datetime,
+    resolves_inability_operation_id: str | None = None,
 ) -> RevisionAdmissionResult:
     if not isinstance(connection, sqlite3.Connection):
         raise TypeError("Admission requires a SQLite connection.")
@@ -413,6 +414,8 @@ def _admit_fresh_revision(
     _operation_id(operation_id)
     _text(claim_id)
     _text(context_event_id)
+    if resolves_inability_operation_id is not None:
+        _operation_id(resolves_inability_operation_id)
     if type(action) is not RevisionAction:
         raise TypeError("Admission requires a RevisionAction.")
     if expected_status is not None and (
@@ -445,6 +448,8 @@ def _admit_fresh_revision(
         "context_event_id": context_event_id,
         "raw_evidence_json": raw,
     }
+    if resolves_inability_operation_id is not None:
+        request["resolves_inability_operation_id"] = resolves_inability_operation_id
     event = _one(
         connection, "SELECT * FROM claim_events WHERE event_id=?", (operation_id,)
     )
@@ -566,6 +571,22 @@ def _admit_captured(
     context, authoritative_id = lookup.context, lookup.event_id
     if lookup.reason_code is not None:
         return reject(RevisionOutcome.ACTION_NOT_ALLOWED, lookup.reason_code)
+    from expense_approval._employee_action_store import (
+        RESOLUTION,
+        active_report,
+        supersedes,
+    )
+
+    inability = active_report(connection, authoritative_id, context)
+    resolution = request.get(RESOLUTION)
+    if resolution is not None and (
+        action is not RevisionAction.ORDINARY_CORRECTION
+        or inability is None
+        or inability.command.operation_id != resolution
+    ):
+        return reject(
+            RevisionOutcome.ACTION_NOT_ALLOWED, RevisionReason.ACTION_CONTEXT_MISMATCH
+        )
     if action is RevisionAction.SEMANTIC_RESPONSE:
         from expense_approval._j2_application_origin import require_semantic_lineage
 
@@ -642,6 +663,19 @@ def _admit_captured(
         and context.mode is ContextMode.OPEN_EMPLOYEE_ACTION
         and not applicability.supersedes_question
     )
+    carry_inability = (
+        not restricted
+        and inability is not None
+        and not supersedes(
+            connection,
+            inability,
+            {
+                "invoice_item_name": candidate.invoice_item_name,
+                "invoice_item_amount": candidate.invoice_item_amount,
+            },
+            resolution,
+        )
+    )
     counters = before.counters
     consumption = context.consumption
     if counted and not restricted:
@@ -663,7 +697,7 @@ def _admit_captured(
         reason_code="REVISION_ALLOWANCE_EXCEEDED"
         if restricted
         else before.reason_code
-        if carry_open
+        if carry_open or carry_inability
         else PENDING_EVALUATION_REASON,
         question_event_id=before.question_event_id
         if carry_open and not restricted
@@ -674,6 +708,8 @@ def _admit_captured(
         after,
         ContextMode.TERMINAL_RESTRICTION
         if restricted
+        else ContextMode.NO_EMPLOYEE_ACTION
+        if carry_inability
         else ContextMode.OPEN_EMPLOYEE_ACTION
         if carry_open
         else ContextMode.AWAITING_EVALUATION,
