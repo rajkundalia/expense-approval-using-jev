@@ -2899,3 +2899,111 @@ committed persistence implementation and approved Step 1 verification. Work stop
 here for independent review; staging, commits, pushes and Step 3 are not authorized.
 Application-wide README cleanup remains deferred until the application milestones
 are complete.
+
+### Milestone 19 — Synchronous J1/J2 claim orchestration
+
+`expense_approval.claim_orchestration` provides bounded synchronous progression:
+
+```python
+submit_and_progress(connection, *, admission_operation_id, raw_input,
+                    submitted_at, plan, settings, clock=utc_now)
+progress_claim(connection, *, target, admission_operation_id, plan,
+               settings, clock=utc_now, retry=None)
+```
+
+`submit_and_progress()` commits initial admission before semantic work. Rejected
+admissions return their existing validation, conflict or allowance result without
+dispatch. `progress_claim()` takes an exact `EvidenceAnchor` and the committed
+initial/revision admission operation ID. Admission, accepted evidence and context
+are corroborated before fresh progression; an outstanding employee obligation
+stops execution, including when an unrelated accepted edit preserves that question.
+Existing revision admission remains responsible for accepting corrections and
+semantic responses and counting those responses exactly once.
+
+**Caller-owned identifiers and results.** Frozen `StageIdentifiers` contains
+`evaluation_id`, `application_operation_id` and
+`allowance_restriction_operation_id`. Frozen `ExecutionPlan` contains
+`evaluation_run_id`, `j1` and `j2` stage slots, and `final_operation_id`.
+Operation IDs are canonical UUID4 strings; evaluation/run IDs use existing
+identifier requirements. Supply distinct stage IDs and reuse the same plan when
+repeating one logical request. Unused slots create no records. Timestamps are
+sampled from the injectable clock when each stage is reached, rather than before
+remote work. Frozen `ClaimProgressResult` reports a controlled stop and reason,
+reached runtime/application results, and applicable prerequisite, history,
+financial-restriction and finalization observations. None is reusable permission.
+
+**Normal progression.** Current prerequisite assessment precedes historical J1
+resolution. Valid applicable, reliable, matching covered J1 can feed independent
+J2 admission without another J1 call. A required fresh J1 runs through
+`execute_semantic_attempt()`, then committed `apply_j1_outcome()`. Only a new
+accepted handoff permits continuation to independently admitted J2. J2 capture
+is applied through `apply_j2_outcome()`; only its new supported handoff is passed
+to `finalize_claim()`. Existing services retain classification/reliability rules,
+correction limits, selected-J1 renewal, stale guards and serialized allowance
+enforcement. No historical J2 reuse or substitution of a favorable evaluation is
+introduced. `PROCESSABLE` remains eligible for processing, not paid.
+
+**Guarded pre-execution financial restriction.**
+`pre_execution_allowance.restrict_pre_execution_allowance(connection, *,
+operation_id, target, question_kind, settings, occurred_at,
+retry_evaluation_id=None)` owns a short serialized transaction. It persists
+`POLICY_RESTRICTION / PRE_EXECUTION_ALLOWANCE_EXCEEDED` only when renewed
+prerequisites reach `ALLOWANCE_EXCEEDED`. Evidence, identity, amounts and all four
+counters are preserved; state advances once and any active context is retired.
+`RESTRICTED`, `STALE`, `BLOCKED` and `NOT_REQUIRED` results have immutable versioned
+receipts in `claim_events`; no schema migration or separate financial ledger is
+needed. `read_pre_execution_restriction()` reads historical receipts in a
+caller-owned snapshot. Exact replay never reassesses finances. A financial
+observation does not override an existing semantic application outcome; a new
+supported J2 handoff still uses final processing's separate financial boundary.
+
+**Explicit technical retries.** Pass frozen
+`RetrySelection(question_kind, failed_evaluation_id)` as `retry` to
+`progress_claim()`. The selected question must be J1 or J2 and its stage needs a
+new evaluation ID. Existing prerequisite services corroborate the explicitly named
+failed witness, current context, evidence and renewed deterministic checks. There
+is no automatic witness selection or retry. A successful J1 retry is applied,
+then may continue through fresh J2 admission. A successful J2 retry is applied and
+its new recovery handoff goes directly to finalization, without another J2 call.
+Renewed allowance failure uses the same guarded restriction with the named witness.
+Previously accepted semantic responses and other correction counters are never
+counted again. Failed or blocked retries stop rather than selecting another path.
+
+**Transactions, stops and replay limits.** Use a schema-v2 connection from
+`connect_database()` exclusively during the synchronous call. Active caller
+transactions/savepoints and incompatible transaction settings are rejected.
+Planning/admission snapshots end before runtime. Runtime owns admission commit,
+one provider invocation outside transactions and capture commit. Each application
+has a separate short committed write transaction; final processing and the
+financial-restriction operation own their own serialized transactions. Unexpected
+failures propagate; application rollback does not erase a durable runtime capture.
+
+Employee action, referral, restriction, captured critical technical failure,
+terminal state, blocked authority, stale or superseded work stops progression.
+The orchestrator never switches to a newer revision or alternative evaluation.
+Every occupied plan slot is checked for command associations before returning
+history, including retry selection and downstream anchors from recorded handoffs.
+Historical admission ownership is corroborated without requiring its anchor to
+remain current. Unoccupied slots do not establish a stored aggregate plan.
+
+Historical execution/application replay cannot redispatch, apply an old captured
+outcome or continue a historical handoff. Admission-only execution returns
+`INCOMPLETE_ATTEMPT`, including a pending downstream stage after an earlier
+completed stage. It never fabricates a technical failure. Initial admission replay
+also stops with its historical result. Final-processing replay/canonical finality
+remain delegated to the existing service. Stable identifiers protect a repeated
+attempt; independently identified commands are not deduplicated. There is no
+orchestration ledger, crash-resumable workflow or exactly-once remote guarantee.
+
+Focused orchestration coverage uses existing producer fixtures and controlled
+provider responses for normal progression, named recovery, immutable history,
+incomplete attempts and application rollback. Existing component routing,
+financial and recovery matrices are reused rather than reproduced. No live
+provider calls are needed for these tests.
+
+Automatic retries, interrupted-attempt reconciliation, historical handoff
+resumption, cross-command deduplication, remaining employee workflows (including
+explicit inability reporting), J3/J4 runtime, FastAPI and UI integration remain
+outside this checkpoint. Benefits Team guidance is a referral; an actual Benefits
+Team review portal/workflow remains excluded from V1. Documentation restructuring
+remains deferred.

@@ -52,7 +52,11 @@ from expense_approval.semantic_prerequisites import (
     SemanticPrerequisiteAssessment,
     assess_semantic_prerequisites,
 )
-from expense_approval.semantic_requests import EvidenceAnchor, _validate_identifier
+from expense_approval.semantic_requests import (
+    EvidenceAnchor,
+    _validate_identifier,
+    _validate_question_kind,
+)
 from expense_approval.semantic_runtime import (
     SemanticAttemptResult,
     execute_semantic_attempt,
@@ -98,6 +102,26 @@ class ExecutionPlan:
             self.j2.allowance_restriction_operation_id,
             self.final_operation_id,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class RetrySelection:
+    """One explicitly selected failed question; never an automatic retry policy."""
+
+    question_kind: str
+    failed_evaluation_id: str
+
+    def __post_init__(self):
+        _validate_question_kind(self.question_kind)
+        _validate_identifier(self.failed_evaluation_id)
+
+
+def _retry_id(retry, kind):
+    return (
+        retry.failed_evaluation_id
+        if retry is not None and retry.question_kind == kind
+        else None
+    )
 
 
 class ProgressStop(StrEnum):
@@ -169,13 +193,14 @@ def _same_source(command, *, target, settings):
     )
 
 
-def _plan_history(connection, target, plan, settings):
+def _plan_history(connection, target, plan, settings, retry):
     """Check every occupied slot; historical handoffs bind downstream anchors.
 
-    Retain the first record for the historical return only after inspecting the
-    rest. Unoccupied slots establish no durable plan association or obligation.
+    Inspect the entire scope before returning a pending execution, or otherwise
+    the first record. Unoccupied slots establish no durable plan association.
     """
     first_history = None
+    incomplete_history = None
     stage_target = target
     for kind, ids, reader in (
         ("J1", plan.j1, j1.read_j1_application),
@@ -199,7 +224,7 @@ def _plan_history(connection, target, plan, settings):
                 a.evaluation_run_id != plan.evaluation_run_id
                 or a.assessment.target_anchor != stage_target
                 or a.assessment.question_kind != kind
-                or a.assessment.retry_evaluation_id is not None
+                or a.assessment.retry_evaluation_id != _retry_id(retry, kind)
                 or a.assessment.min_confidence
                 != j1._settings_threshold(
                     settings.jev_min_confidence, "jev_min_confidence"
@@ -214,6 +239,8 @@ def _plan_history(connection, target, plan, settings):
                 )
             if first_history is None:
                 first_history = history
+            if history.status is ExecutionProvenanceStatus.ADMITTED_ONLY:
+                incomplete_history = history
         if _one(
             connection,
             "SELECT event_id FROM claim_events WHERE event_id=?",
@@ -240,7 +267,7 @@ def _plan_history(connection, target, plan, settings):
             if (
                 not _same_source(record.command, target=stage_target, settings=settings)
                 or record.command.question_kind != kind
-                or record.command.retry_evaluation_id is not None
+                or record.command.retry_evaluation_id != _retry_id(retry, kind)
             ):
                 raise allowance.PreExecutionRestrictionConflict(
                     "Plan restriction ID identifies another command."
@@ -262,7 +289,7 @@ def _plan_history(connection, target, plan, settings):
             raise ValueError("Plan final ID identifies another command.")
         if first_history is None:
             first_history = record
-    return first_history
+    return incomplete_history if incomplete_history is not None else first_history
 
 
 def _historical_admission_matches(connection, operation_id, target):
@@ -306,7 +333,8 @@ def _stop_for_assessment(assessment):
     if assessment.reason_code is PrerequisiteReason.EMPLOYEE_RESPONSE_REQUIRED:
         return ProgressStop.EMPLOYEE_ACTION
     if (
-        assessment.context
+        assessment.reason_code is PrerequisiteReason.NO_EVALUATION_OBLIGATION
+        and assessment.context
         and assessment.context.context.state.reason_code == "TECHNICAL_FAILURE"
     ):
         return ProgressStop.TECHNICAL_FAILURE
@@ -380,19 +408,21 @@ def progress_claim(
     plan: ExecutionPlan,
     settings: Settings,
     clock: Callable[[], datetime] = utc_now,
-    retry=None,
+    retry: RetrySelection | None = None,
 ) -> ClaimProgressResult:
     """Progress one committed admission; never switch to a newer target.
 
     Runtime and finalization own their transactions. Application transactions
-    commit before handoffs are used. Named retry orchestration is not available
-    in this normal-progression entry path yet; it is rejected before any work.
+    commit before handoffs are used. A named retry reevaluates only its selected
+    question; successful recovery may continue through newly committed handoffs.
+    No historical capture or handoff is resumed.
     """
-    if retry is not None:
-        raise NotImplementedError(
-            "Named retry orchestration is outside normal progression."
-        )
     _validate(connection, admission_operation_id, plan, settings)
+    if retry is not None:
+        j1._exact(retry, RetrySelection)
+        retry_stage = plan.j1 if retry.question_kind == "J1" else plan.j2
+        if retry_stage.evaluation_id == retry.failed_evaluation_id:
+            raise ValueError("A technical retry requires a new evaluation ID.")
     j1._exact(target, EvidenceAnchor)
     stages = []
     preflight = historical_j1 = None
@@ -409,7 +439,7 @@ def progress_claim(
         )
 
     with write_transaction(connection):
-        history = _plan_history(connection, target, plan, settings)
+        history = _plan_history(connection, target, plan, settings, retry)
         if history is not None:
             if not _historical_admission_matches(
                 connection, admission_operation_id, target
@@ -428,7 +458,11 @@ def progress_claim(
             )
         try:
             preflight = assess_semantic_prerequisites(
-                connection, target=target, question_kind="J1", settings=settings
+                connection,
+                target=target,
+                question_kind=retry.question_kind if retry else "J1",
+                settings=settings,
+                retry_evaluation_id=retry.failed_evaluation_id if retry else None,
             )
         except PrerequisiteAnchorConflict:
             return result(ProgressStop.STALE, "CURRENT_ANCHOR_CHANGED")
@@ -437,7 +471,7 @@ def progress_claim(
             or preflight.admission.event_id != admission_operation_id
         ):
             return result(ProgressStop.BLOCKED, "ADMISSION_NOT_CORROBORATED")
-        if preflight.outcome is PrerequisiteOutcome.ELIGIBLE:
+        if preflight.outcome is PrerequisiteOutcome.ELIGIBLE and retry is None:
             historical_j1 = resolve_historical_j1(
                 connection, target=target, settings=settings
             )
@@ -451,6 +485,7 @@ def progress_claim(
             question_kind=kind,
             settings=settings,
             occurred_at=clock(),
+            retry_evaluation_id=_retry_id(retry, kind),
         )
         record = restricted.record
         stop = (
@@ -465,10 +500,12 @@ def progress_claim(
         return result(stop, record.reason, restriction=restricted)
 
     if preflight.reason_code is PrerequisiteReason.ALLOWANCE_EXCEEDED:
-        return restrict("J1", target)
+        return restrict(retry.question_kind if retry else "J1", target)
     if preflight.outcome is not PrerequisiteOutcome.ELIGIBLE:
         return result(_stop_for_assessment(preflight), preflight.reason_code.value)
-    if historical_j1.satisfies_j2_prerequisite:
+    if retry is not None:
+        kinds = ("J1", "J2") if retry.question_kind == "J1" else ("J2",)
+    elif historical_j1.satisfies_j2_prerequisite:
         kinds = ("J2",)
     elif historical_j1.reason_code in (
         J1HistoryReason.NO_CANDIDATE,
@@ -496,6 +533,7 @@ def progress_claim(
                 settings=settings,
                 admitted_at=clock(),
                 clock=clock,
+                retry_evaluation_id=_retry_id(retry, kind),
             )
         except PrerequisiteAnchorConflict:
             return result(ProgressStop.STALE, "CURRENT_ANCHOR_CHANGED")
