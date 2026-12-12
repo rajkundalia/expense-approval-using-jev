@@ -3,7 +3,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 from fractions import Fraction
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     AfterValidator,
@@ -16,6 +16,7 @@ from pydantic import (
 
 from expense_approval.claim_input import ReimbursementCategory
 from expense_approval.claim_orchestration import ExecutionPlan, StageIdentifiers
+from expense_approval.employee_actions import ComponentInabilityKind
 from expense_approval.revision_admission import RevisionAction, _operation_id
 from expense_approval.revision_context import ContextMode
 from expense_approval.semantic_prerequisites import PrerequisiteOutcome
@@ -230,3 +231,99 @@ class AllowancesView(WireModel):
     currency: Literal["INR"] = "INR"
     reservation: Literal[False] = False
     items: list[AllowanceView]
+
+
+class PlannedCommand(WireModel):
+    admission_operation_id: OperationId
+    plan: ExecutionPlanView
+
+    @model_validator(mode="after")
+    def separate_admission(self):
+        if self.admission_operation_id in self.plan.to_domain().stage_ids:
+            raise ValueError("Admission and plan slots must be distinct.")
+        return self
+
+
+class InitialCommand(PlannedCommand):
+    # Evidence is deliberately opaque. Only the application validates it.
+    raw_input: dict[str, Any]
+
+
+class TargetedPlan(PlannedCommand):
+    target: AnchorView
+
+
+class RevisionCommand(InitialCommand):
+    target: AnchorView
+    action: RevisionAction
+    context_event_id: Identifier
+    resolves_inability_operation_id: OperationId | None = None
+
+
+class InabilityCommand(WireModel):
+    operation_id: OperationId
+    target: AnchorView
+    context_event_id: Identifier
+    kind: ComponentInabilityKind
+
+
+class CancellationCommand(WireModel):
+    operation_id: OperationId
+    target: AnchorView
+    cancellation_reason: StrictStr | None = None
+
+
+class TechnicalRetryCommand(TargetedPlan):
+    retry: RetrySelectionView
+
+    @model_validator(mode="after")
+    def fresh_evaluation(self):
+        stage = self.plan.j1 if self.retry.question_kind == "J1" else self.plan.j2
+        if stage.evaluation_id == self.retry.failed_evaluation_id:
+            raise ValueError("A retry requires a new evaluation ID.")
+        return self
+
+
+class FieldIssueView(WireModel):
+    location: list[str | int]
+    code: str
+    message: str
+
+
+class CommandResultView(WireModel):
+    operation_id: str
+    outcome: str
+    reason_code: str
+    event_id: str | None = None
+    anchor: AnchorView | None = None
+    attempted_revision_id: str | None = None
+    validation_issues: list[FieldIssueView] = Field(default_factory=list)
+
+
+class StageResultView(WireModel):
+    question_kind: Literal["J1", "J2"]
+    evaluation_id: str
+    completion: Literal["INCOMPLETE", "CAPTURED"]
+    application_outcome: str | None = None
+    reason_code: str | None = None
+    event_id: str | None = None
+    anchor: AnchorView | None = None
+
+
+class ProgressionView(WireModel):
+    stop: str
+    reason_code: str
+    target: AnchorView
+    stages: list[StageResultView] = Field(default_factory=list)
+    recorded_outcome: CommandResultView | None = None
+    diagnostic_configuration_issue: ErrorInfo | None = None
+
+
+class CommandResponse(WireModel):
+    request_operation_id: str
+    command_result: CommandResultView | None
+    replayed: bool
+    progression: ProgressionView | None
+    current_claim: CurrentClaim | None
+    persistence: Literal["DETERMINED", "UNDETERMINED"] = "DETERMINED"
+    error: ErrorInfo | None = None

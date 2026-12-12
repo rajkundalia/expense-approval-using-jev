@@ -85,6 +85,10 @@ def test_factory_has_no_database_side_effect_and_startup_needs_no_key(tmp_path):
             "/api/claims",
             "/api/claims/{claim_id}",
             "/api/allowances",
+            "/api/claims/{claim_id}/revisions",
+            "/api/claims/{claim_id}/component-inability",
+            "/api/claims/{claim_id}/cancellations",
+            "/api/claims/{claim_id}/technical-retries",
         }
     with connect_database(path) as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 2

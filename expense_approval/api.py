@@ -1,4 +1,4 @@
-"""Local read-only FastAPI surface; connections belong to endpoint workers."""
+"""Local FastAPI surface; connections belong to endpoint workers."""
 
 import os
 import sqlite3
@@ -17,6 +17,7 @@ from pydantic import AfterValidator, BeforeValidator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from expense_approval import api_reads
+from expense_approval.api_commands import IDENTITY_CONFLICTS, install_command_routes
 from expense_approval.api_models import (
     AllowancesView,
     ClaimPage,
@@ -32,6 +33,7 @@ from expense_approval.database import (
     initialize_database,
     validate_schema,
 )
+from expense_approval.semantic_provider import ProviderConfigurationError
 from expense_approval.settings import Settings, load_settings
 
 
@@ -139,7 +141,8 @@ def create_app(
         version="1",
         lifespan=lifespan,
         responses={
-            status: {"model": ErrorResponse} for status in (404, 405, 422, 500, 503)
+            status: {"model": ErrorResponse}
+            for status in (400, 404, 405, 409, 422, 500, 503)
         },
     )
 
@@ -165,16 +168,40 @@ def create_app(
 
     @app.exception_handler(Exception)
     async def application_error(request, error):
-        if isinstance(error, sqlite3.OperationalError) and getattr(
-            error, "sqlite_errorcode", None
-        ) in (
-            sqlite3.SQLITE_BUSY,
-            sqlite3.SQLITE_LOCKED,
+        code = getattr(error, "sqlite_errorcode", None)
+        if (
+            isinstance(error, sqlite3.OperationalError)
+            and isinstance(code, int)
+            and (code & 255)
+            in (
+                sqlite3.SQLITE_BUSY,
+                sqlite3.SQLITE_LOCKED,
+            )
         ):
             return _error(
                 503, "DATABASE_BUSY", "The local database is busy; try again later."
             )
         return _error(500, "INTERNAL_ERROR", "The request could not be completed.")
+
+    async def identity_conflict(request, error):
+        return _error(
+            409,
+            "COMMAND_IDENTITY_CONFLICT",
+            "Command identifiers conflict with recorded evidence.",
+        )
+
+    for conflict in IDENTITY_CONFLICTS:
+        app.add_exception_handler(conflict, identity_conflict)
+
+    @app.exception_handler(ProviderConfigurationError)
+    async def provider_configuration(request, error):
+        return _error(
+            503,
+            "PROVIDER_CONFIGURATION_REQUIRED",
+            "Provider credentials are required for remote evaluation.",
+        )
+
+    install_command_routes(app)
 
     @app.get("/api/claims", response_model=ClaimPage)
     def claims(

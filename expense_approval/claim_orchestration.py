@@ -263,7 +263,12 @@ def _plan_history(connection, target, plan, settings, retry):
                 not _same_source(record.command, target=stage_target, settings=settings)
                 or record.command.evaluation_id != ids.evaluation_id
             ):
-                raise ValueError("Plan application ID identifies another command.")
+                conflict = (
+                    j1.J1ApplicationConflict
+                    if kind == "J1"
+                    else j2.J2ApplicationConflict
+                )
+                raise conflict("Plan application ID identifies another command.")
             if first_history is None:
                 first_history = record
             if record.outcome.value == "HANDOFF":
@@ -298,7 +303,9 @@ def _plan_history(connection, target, plan, settings, retry):
             not _same_source(record.command, target=stage_target, settings=settings)
             or record.command.handoff_operation_id != plan.j2.application_operation_id
         ):
-            raise ValueError("Plan final ID identifies another command.")
+            from expense_approval.final_processing import FinalProcessingConflict
+
+            raise FinalProcessingConflict("Plan final ID identifies another command.")
         if first_history is None:
             first_history = record
     return incomplete_history if incomplete_history is not None else first_history

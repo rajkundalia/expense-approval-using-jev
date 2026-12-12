@@ -33,6 +33,17 @@ class ProviderResult:
             raise ValueError("Exactly one response or failure code is required.")
 
 
+class ProviderConfigurationError(ValueError):
+    """Required local provider configuration is absent; no attempt was made."""
+
+
+def require_provider_credentials(settings: Settings) -> None:
+    """Pure check shared by provider preparation and conditional admission commit."""
+    secret = settings.openrouter_api_key
+    if secret is None or not secret.get_secret_value().strip():
+        raise ProviderConfigurationError("An OpenRouter API key is required.")
+
+
 class JevProvider:
     """Own an SDK client in a with block; construction validates configuration.
 
@@ -42,9 +53,8 @@ class JevProvider:
     """
 
     def __init__(self, settings: Settings):
+        require_provider_credentials(settings)
         secret = settings.openrouter_api_key
-        if secret is None or not secret.get_secret_value().strip():
-            raise ValueError("An OpenRouter API key is required.")
         self._client = TypeSafeClient(
             api_key=secret.get_secret_value(),
             model=_MODEL_VERSION,

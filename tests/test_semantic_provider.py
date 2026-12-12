@@ -134,10 +134,22 @@ def test_unexpected_error_propagates(request_contexts, transport_client):
     assert len(calls) == 1
 
 
-def test_missing_key_does_not_fall_back_to_sdk_environment(monkeypatch):
+@pytest.mark.parametrize("key", [None, "   "])
+def test_missing_key_does_not_fall_back_to_sdk_environment(monkeypatch, key):
     monkeypatch.setenv("TYPESAFE_API_KEY", KEY)
-    with pytest.raises(ValueError, match="OpenRouter API key is required"):
-        provider.JevProvider(Settings())
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError(
+            "Missing credentials must be checked before SDK construction."
+        )
+
+    monkeypatch.setattr(provider, "TypeSafeClient", forbidden)
+    settings = Settings(openrouter_api_key=key)
+    for check in (provider.require_provider_credentials, provider.JevProvider):
+        with pytest.raises(
+            provider.ProviderConfigurationError, match="OpenRouter API key is required"
+        ):
+            check(settings)
 
 
 @pytest.mark.parametrize("kind", ["J3", "J4"])
