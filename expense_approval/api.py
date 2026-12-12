@@ -16,8 +16,9 @@ from fastapi.responses import JSONResponse
 from pydantic import AfterValidator, BeforeValidator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from expense_approval import api_reads
+from expense_approval import api_history, api_reads
 from expense_approval.api_commands import IDENTITY_CONFLICTS, install_command_routes
+from expense_approval.api_history_models import ClaimHistoryView, DecisionDetailsView
 from expense_approval.api_models import (
     AllowancesView,
     ClaimPage,
@@ -244,5 +245,25 @@ def create_app(
             return api_reads.allowances(
                 connection, employee_id=employee_id, invoice_date=invoice_date
             )
+
+    @app.get("/api/claims/{claim_id}/history", response_model=ClaimHistoryView)
+    def history(request: Request, claim_id: str):
+        with _snapshot(request.app.state.runtime) as connection:
+            from expense_approval.claim_store import get_claim
+
+            if get_claim(connection, claim_id) is None:
+                raise HTTPException(404)
+            return api_history.history(connection, claim_id=claim_id)
+
+    @app.get(
+        "/api/claims/{claim_id}/decision-details", response_model=DecisionDetailsView
+    )
+    def decision_details(request: Request, claim_id: str):
+        with _snapshot(request.app.state.runtime) as connection:
+            from expense_approval.claim_store import get_claim
+
+            if get_claim(connection, claim_id) is None:
+                raise HTTPException(404)
+            return api_history.decision_details(connection, claim_id=claim_id)
 
     return app

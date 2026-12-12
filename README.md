@@ -3222,3 +3222,153 @@ Decision Details endpoints remain for separately authorized slices. UI work,
 interrupted-attempt reconciliation and actual Benefits Team case processing
 remain deferred. No decision gate, persistence schema or provider configuration
 was changed by this slice.
+
+## Milestone 22 — Completed HTTP surface (Slices 2–3)
+
+This checkpoint supersedes the API deferrals in the historical Slice 1 note
+above. All ten endpoints are now implemented. UI work remains for M23; this
+checkpoint does not declare formal milestone closure.
+
+### Local startup and configuration
+
+Use the locked environment and bind to loopback:
+
+```powershell
+$env:JEV_ENV_FILE = ".env"  # explicitly opts into this file
+uv run --locked --offline uvicorn expense_approval.api:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+Copy `.env.example` to your local `.env` and supply your own
+`OPENROUTER_API_KEY` when remote evaluation is needed. `JEV_DATABASE_PATH`
+selects the database; its default is `expense-approval.sqlite3` in the launch
+directory. Process environment overrides the explicitly selected dotenv file;
+there is no implicit dotenv search, interpolation or environment mutation.
+Thresholds are backend configuration. The model pin, 30-second provider timeout,
+zero retries and disabled compression remain unchanged. Startup and local GETs,
+cancellation and inability reporting work without a provider key. Schema v1 is
+rejected without automatic migration. `/docs` and `/openapi.json` describe the
+local request and response models. No authentication, hosting or payment is
+provided by this local educational demo.
+
+### Endpoint usage
+
+All paths have the `/api` prefix. Dates use `YYYY-MM-DD`; money and exact model
+numeric values use decimal strings. Times are server-generated aware timestamps.
+
+| Method and path | Purpose and request |
+|---|---|
+| `POST /claims` | Initial admission and bounded progression: `admission_operation_id`, full `plan`, opaque `raw_input` object. |
+| `POST /claims/{claim_id}/revisions` | Full replacement submission with explicit `action`, full `target` anchor, `context_event_id`, `admission_operation_id`, full `plan`, `raw_input`, and optional exact `resolves_inability_operation_id`. |
+| `POST /claims/{claim_id}/component-inability` | Explicit `operation_id`, full `target`, `context_event_id` and `kind`: `COMPONENT_UNIDENTIFIABLE`, `COMPONENT_AMOUNT_UNIDENTIFIABLE` or `INSEPARABLE_BUNDLE`. |
+| `POST /claims/{claim_id}/cancellations` | `operation_id`, full `target` and optional `cancellation_reason`. |
+| `POST /claims/{claim_id}/technical-retries` | Echo the current named-retry descriptor's `target`, `admission_operation_id` and exact `retry` (`question_kind`, `failed_evaluation_id`); supply a fresh full `plan`. |
+| `GET /claims?employee_id=...` | Employee-filtered summaries; `limit` 1–100 (default 50), nonnegative `offset`, `next_offset`. Separate pages are not a frozen snapshot during concurrent writes. |
+| `GET /claims/{claim_id}` | Current evidence, anchor, counters, corroborated context/question, advisory actions, active inability and authoritative named retry descriptor. |
+| `GET /claims/{claim_id}/history` | Accepted/failed revisions with available type-tagged submitted captures, events, typed operation receipts, all evaluations and diagnostics. |
+| `GET /claims/{claim_id}/decision-details` | Current state producer and decision, retained semantic reference, historical operations, saved critical interpretations and independent diagnostics. |
+| `GET /allowances?employee_id=...&invoice_date=...` | Invoice-period caps, consumption and remaining allowance for all six policies; uncapped amounts are null. No reservation is made. |
+
+Revision actions are `ORDINARY_CORRECTION`, `UNCERTAIN_ITEM_RESPONSE`,
+`RELIABLE_ITEM_RESPONSE`, `CATEGORY_RESPONSE` and `SEMANTIC_RESPONSE`. The client
+must declare the action; edited fields do not implicitly select a counted
+response. Full revised evidence reaches application admission without defaults,
+money coercion, normalization or premature claim-model validation. Invalid
+revisions retain their required durable audit and consume no response opportunity.
+JSON is parsed once. Duplicate keys (including nested keys), malformed JSON and
+nonstandard constants are rejected before admission.
+
+### Stable identifiers, HTTP outcomes and replay
+
+Generate and retain canonical UUID4 operation IDs before submission. Generate
+all execution-plan slots without deciding semantic routing:
+`evaluation_run_id`, both `j1`/`j2` objects containing `evaluation_id`,
+`application_operation_id`, `allowance_restriction_operation_id`, and
+`final_operation_id`. Plan slots must be distinct and separate from admission.
+The engine selects which slots run; unused slots produce no records. UUID4
+strings also satisfy the domain's nonblank evaluation/run identifier contracts.
+Retain the same complete plan and operation ID when repeating that command.
+Claim/revision/context/question IDs and evidence/state versions come from the
+server and must be echoed exactly. Diagnostic IDs are server-derived.
+
+Command responses separate `request_operation_id`, historical `command_result`,
+`replayed`, `progression` and a fresh `current_claim`. Initial persisted admission
+or policy restriction returns 201 with `Location`, including exact replay.
+Revision admission/restriction, successful inability and cancellation return 200.
+Invalid evidence returns 422; duplicate, stale, prohibited and limit outcomes
+return 409. Replay preserves the recorded classification. An unrecorded rejected
+initial submission is evaluated afresh on a subsequent request.
+
+For named retries, a recorded decision, employee action or critical technical
+failure returns 200. Stale, superseded or blocked continuation returns 409.
+An incomplete attempt returns 200 with an explicit incomplete stop, without a
+promise of background completion. An earlier handoff is not a completed overall
+decision. Missing targets return 404; malformed JSON returns 400; invalid command
+metadata returns 422; recognized identity/replay conflicts return 409. Controlled
+provider-configuration and SQLite busy/locked errors return 503. Unexpected,
+malformed-history and response-schema errors return a sanitized 500. Business
+restrictions, clarification requests and recorded technical referrals are normal
+application outcomes. `PROCESSABLE` means eligible for processing, never paid.
+
+Before committing a fresh admission that can need remote work, the API performs
+one pure missing/blank-key check inside the real caller-owned admission
+transaction. Fresh initial `ADMITTED` and accepted `SEMANTIC_RESPONSE` require a
+key. Other accepted revisions use the public J1 prerequisite assessor at the
+new exact anchor. Eligible prerequisites require a key; conclusive local stops,
+deterministic rejection, historical replay and persisted restrictions remain
+available without it. Missing required credentials roll back fresh evidence,
+receipt and response count and return `503 / PROVIDER_CONFIGURATION_REQUIRED`;
+the same IDs can be resubmitted after configuration. No SDK is constructed
+inside admission. Progression reassesses normal guards after commit.
+
+This safeguard is deliberately conservative: J1 preflight can require a key
+even when later historical-J1 resolution blocks dispatch. It is not dispatch
+authority. A nonblank but remotely rejected key follows the existing persisted
+provider-failure path. An exceptional configuration failure after an exact
+qualifying decision preserves that corroborated decision/consumption and normal
+HTTP classification with a supplemental diagnostic issue; no attempt is invented.
+
+Historical replay never resumes admission-only work, unapplied captures or
+unfinished handoffs. Named technical retry requires the exact corroborated
+current J1/J2 failure witness and a new plan; it is not a generic continuation
+action. J3/J4 failures and incomplete attempts do not create retry witnesses.
+For revision/cancellation, a rejected future-version assertion has no existing
+revision identity to bind at its original observation. Changing only that
+redundant revision ID can replay the original `STALE` rejection; it cannot
+authorize mutation. Inability receipts bind their complete target directly.
+There is no whole-response cache or general cross-command deduplication ledger.
+
+### History and Decision Details
+
+Each GET opens and closes its connection in its worker and assembles one read
+snapshot. GETs construct no provider, perform no writes, repair no history and
+never catch up a missing diagnostic. Submitted evidence captures retain their
+type tags, omissions and nulls; capture support is separate from acceptance.
+Opaque/unsupported records retain metadata with explicit support status, without
+an attested finding or current authority. Arbitrary receipt bodies, SDK response
+bodies, secrets and internal exception text are not exposed.
+
+Current state-producing operations are identified by corroborated result anchors
+and actual state changes, never by the latest timestamp. A retained older
+semantic reference has independent `CURRENT`, `HISTORICAL_STATE` or
+`HISTORICAL_EVIDENCE` attribution and does not decide newer evidence. J1/J2 views
+use saved interpretations, thresholds, complete distributions, confidence,
+margin and reliability. They retain source admission, selected J1, historical
+reuse and named-retry provenance. Capture, application and finalization presence
+remain separate; historical J2 reuse is not introduced. M23 renders these server
+projections instead of reconstructing routing or historical applicability.
+
+J3/J4 views distinguish `ABSENT`, `INCOMPLETE`, `UNSUPPORTED`, `FINDING` and
+`FAILURE`. Absence describes a qualifying historical subject with no attempt;
+it is not a failed or queued attempt. Completion, stored `DIAGNOSTIC`/`STALE`
+disposition and current/historical attribution are independent. Valid historical
+findings remain visible. Failed J3 displays `UNAVAILABLE`, without invented
+confidence. J4 exposes fractional score, confidence, full rubric probabilities,
+legend and exact earlier-question/accepted-response bindings. Informational
+diagnostics do not change decisions, counters or allowance consumption. The J4
+display includes:
+
+> This score indicates how completely the clarification question was answered; it does not determine reimbursement eligibility or the final decision.
+
+Automatic retries, interrupted-work reconciliation, a command ledger, UI/static
+assets, payments and actual Benefits Team case processing remain outside this
+implementation. Benefits Team guidance is referral information only.
