@@ -346,6 +346,16 @@ def _receipt_contexts_supported(receipt, result):
 
 def _read_contexts(connection, current):
     if current.anchor.status in ("PROCESSABLE", "POLICY_RESTRICTION"):
+        from expense_approval._pre_execution_allowance_store import terminal_retirement
+        from expense_approval.pre_execution_allowance import (
+            UnsupportedPreExecutionRestrictionHistory,
+        )
+
+        try:
+            if terminal_retirement(connection, current.anchor.claim_id):
+                return None, None, (), {}
+        except UnsupportedPreExecutionRestrictionHistory:
+            return None, PrerequisiteReason.CONTEXT_UNPROVEN, (), {}
         from expense_approval._final_processing_history import _terminal_retirement
         from expense_approval.final_processing import UnsupportedFinalProcessingHistory
 

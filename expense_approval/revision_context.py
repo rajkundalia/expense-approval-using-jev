@@ -1005,6 +1005,16 @@ def read_active_revision_context(
     if claim is None:
         raise LookupError("Claim does not exist.")
     if claim["status"] in ("PROCESSABLE", "POLICY_RESTRICTION"):
+        from expense_approval._pre_execution_allowance_store import terminal_retirement
+        from expense_approval.pre_execution_allowance import (
+            UnsupportedPreExecutionRestrictionHistory,
+        )
+
+        try:
+            if terminal_retirement(connection, claim_id):
+                return ContextLookup(None, None, RevisionReason.CONTEXT_UNAVAILABLE)
+        except UnsupportedPreExecutionRestrictionHistory:
+            return ContextLookup(None, None, RevisionReason.CONTEXT_UNVERIFIABLE)
         from expense_approval._final_processing_history import _terminal_retirement
         from expense_approval.final_processing import UnsupportedFinalProcessingHistory
 
