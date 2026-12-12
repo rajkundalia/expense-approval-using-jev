@@ -13,6 +13,7 @@ from typesafe_sdk import (
     TypeSafeClient,
 )
 
+from expense_approval.diagnostic_requests import DiagnosticRequest
 from expense_approval.semantic_requests import _MODEL_VERSION, ConstructedRequest
 from expense_approval.settings import Settings
 
@@ -65,7 +66,7 @@ class JevProvider:
     ) -> None:
         self._client.__exit__(exc_type, exc_value, traceback)
 
-    def invoke(self, request: ConstructedRequest) -> ProviderResult:
+    def invoke(self, request: ConstructedRequest | DiagnosticRequest) -> ProviderResult:
         """Return raw text for application interpretation or a controlled failure.
 
         SDK-rejected responses use the failure channel. Do not reconstruct them

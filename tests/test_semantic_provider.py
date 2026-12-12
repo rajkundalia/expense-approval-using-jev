@@ -138,3 +138,49 @@ def test_missing_key_does_not_fall_back_to_sdk_environment(monkeypatch):
     monkeypatch.setenv("TYPESAFE_API_KEY", KEY)
     with pytest.raises(ValueError, match="OpenRouter API key is required"):
         provider.JevProvider(Settings())
+
+
+@pytest.mark.parametrize("kind", ["J3", "J4"])
+def test_diagnostic_wire_contract_and_original_metadata(transport_client, kind):
+    from test_diagnostic_responses import body
+
+    from expense_approval.diagnostic_requests import (
+        DiagnosticRequest,
+        J3Provenance,
+        J4Provenance,
+        SemanticEvidence,
+    )
+    from expense_approval.semantic_requests import EvidenceAnchor
+
+    earlier = EvidenceAnchor("claim", "earlier", 1, "NEED_INFO", 2)
+    accepted = EvidenceAnchor("claim", "accepted", 2, "NEED_INFO", 3)
+    evidence = SemanticEvidence("Running shoes", "WELLNESS", "For running")
+    request = (
+        DiagnosticRequest(
+            J3Provenance("J2_APPLICATION", "outcome", accepted, "outcome", "j2", "j1"),
+            evidence,
+        )
+        if kind == "J3"
+        else DiagnosticRequest(
+            J4Provenance(
+                "admission",
+                accepted,
+                "context",
+                "obligation",
+                earlier,
+                earlier,
+                "question",
+                "question-v1",
+                "Why?",
+            ),
+            evidence,
+            evidence,
+        )
+    )
+    data = body(request) | {"usage": {}, "id": "metadata-id", "provider": "TypeSafe"}
+    text = "\n" + json.dumps(data, indent=2) + "\n"
+    calls = transport_client(lambda _: httpx2.Response(200, text=text))
+    with provider.JevProvider(SETTINGS) as adapter:
+        observed = adapter.invoke(request)
+    assert observed.response_json == text and observed.failure_code is None
+    assert len(calls) == 1 and json.loads(calls[0].content) == request.to_request_dict()
