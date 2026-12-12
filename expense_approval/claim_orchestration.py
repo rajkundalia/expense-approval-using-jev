@@ -14,12 +14,19 @@ from enum import StrEnum
 from expense_approval import j1_application as j1
 from expense_approval import j2_application as j2
 from expense_approval import pre_execution_allowance as allowance
+from expense_approval._revision_admission_replay import _corroborate_revision_receipt
 from expense_approval.clock import utc_now
 from expense_approval.database import write_transaction
+from expense_approval.diagnostic_requests import build_j3_request, build_j4_request
+from expense_approval.diagnostic_runtime import (
+    DiagnosticAttemptResult,
+    execute_diagnostic_attempt,
+)
 from expense_approval.evaluation_store import get_evaluation
 from expense_approval.final_processing import (
     FinalProcessingRecord,
     FinalProcessingResult,
+    FinalReturnKind,
     finalize_claim,
     read_final_processing,
 )
@@ -36,7 +43,11 @@ from expense_approval.initial_admission import (
     _one,
     admit_initial_claim,
 )
-from expense_approval.revision_admission import RevisionOutcome, _operation_id
+from expense_approval.revision_admission import (
+    RevisionAction,
+    RevisionOutcome,
+    _operation_id,
+)
 from expense_approval.semantic_execution import (
     ExecutionAdmissionConflict,
     ExecutionAdmissionOutcome,
@@ -154,6 +165,7 @@ class ClaimProgressResult:
     historical_j1: J1HistoryResolution | None = None
     restriction: allowance.PreExecutionRestrictionResult | None = None
     finalization: FinalProcessingResult | None = None
+    diagnostics: tuple[DiagnosticAttemptResult, ...] = ()
     history: (
         ExecutionProvenanceLookup
         | j1.J1ApplicationRecord
@@ -311,10 +323,6 @@ def _historical_admission_matches(connection, operation_id, target):
             admission.state_version_after,
         )
     elif event["event_kind"] == "CLAIM_REVISION_ADMITTED":
-        from expense_approval._revision_admission_replay import (
-            _corroborate_revision_receipt,
-        )
-
         _, admission, _ = _corroborate_revision_receipt(connection, event)
         if admission.outcome is not RevisionOutcome.ADMITTED:
             return False
@@ -425,7 +433,9 @@ def progress_claim(
             raise ValueError("A technical retry requires a new evaluation ID.")
     j1._exact(target, EvidenceAnchor)
     stages = []
+    diagnostics = []
     preflight = historical_j1 = None
+    response_request = None
 
     def result(stop, reason, **extra):
         return ClaimProgressResult(
@@ -435,6 +445,7 @@ def progress_claim(
             stages=tuple(stages),
             preflight=preflight,
             historical_j1=historical_j1,
+            diagnostics=tuple(diagnostics),
             **extra,
         )
 
@@ -471,10 +482,49 @@ def progress_claim(
             or preflight.admission.event_id != admission_operation_id
         ):
             return result(ProgressStop.BLOCKED, "ADMISSION_NOT_CORROBORATED")
+        if retry is None:
+            event = _one(
+                connection,
+                "SELECT * FROM claim_events WHERE event_id=?",
+                (admission_operation_id,),
+            )
+            if event["event_kind"] == "CLAIM_REVISION_ADMITTED":
+                _, admission, _ = _corroborate_revision_receipt(connection, event)
+                if (
+                    admission.action is RevisionAction.SEMANTIC_RESPONSE
+                    and admission.outcome is RevisionOutcome.ADMITTED
+                    and admission.after.anchor == target
+                ):
+                    response_request = build_j4_request(
+                        connection, response_admission_event_id=admission_operation_id
+                    )
         if preflight.outcome is PrerequisiteOutcome.ELIGIBLE and retry is None:
             historical_j1 = resolve_historical_j1(
                 connection, target=target, settings=settings
             )
+
+    def diagnose(request):
+        diagnostics.append(
+            execute_diagnostic_attempt(
+                connection,
+                request=request,
+                settings=settings,
+                started_at=clock(),
+                clock=clock,
+            )
+        )
+
+    def diagnose_outcome(kind, event_id):
+        with write_transaction(connection):
+            request = build_j3_request(
+                connection, outcome_kind=kind, outcome_event_id=event_id
+            )
+        diagnose(request)
+
+    # Admission is the deterministic validity boundary. Diagnose the response
+    # before any critical execution or pre-execution financial restriction.
+    if response_request is not None:
+        diagnose(response_request)
 
     def restrict(kind, anchor):
         ids = plan.j1 if kind == "J1" else plan.j2
@@ -569,6 +619,20 @@ def progress_claim(
         if applied.replayed:
             return result(ProgressStop.HISTORICAL_REPLAY, record.reason)
         if record.outcome.value != "HANDOFF":
+            if (
+                kind == "J2"
+                and record.outcome.value == "APPLIED"
+                and record.failure is None
+                and record.reason
+                in (
+                    "J2_UNCLEAR",
+                    "J2_UNRELIABLE",
+                    "J2_INCONSISTENT",
+                    "J2_SEMANTIC_LIMIT_REACHED",
+                    "J2_UNRELATED",
+                )
+            ):
+                diagnose_outcome("J2_APPLICATION", record.command.operation_id)
             if record.outcome.value in ("STALE", "SUPERSEDED"):
                 stop = ProgressStop(record.outcome.value)
             elif record.outcome.value != "APPLIED":
@@ -597,6 +661,11 @@ def progress_claim(
                     ProgressStop.DECIDED, "EXISTING_PROCESSABLE", finalization=final
                 )
             outcome = final.record.outcome.value
+            if final.kind is FinalReturnKind.RECORDED and outcome in (
+                "PROCESSABLE",
+                "POLICY_RESTRICTION",
+            ):
+                diagnose_outcome("FINAL_PROCESSING", final.record.command.operation_id)
             stop = (
                 ProgressStop(outcome)
                 if outcome in ("STALE", "SUPERSEDED", "BLOCKED")

@@ -3091,3 +3091,85 @@ interrupted-attempt reconciliation, historical handoff resumption, historical J2
 reuse and cross-command deduplication remain deferred. Actual Benefits Team
 case processing/portal and payments remain outside V1. Application-wide README
 restructuring remains deferred.
+
+## Milestone 21 — J3/J4 diagnostic workflow integration
+
+J3 and J4 are synchronous, independent diagnostics. They reuse the committed
+request, interpretation and durable runtime contracts. `ClaimProgressResult`
+exposes attempts in execution order through its `diagnostics` tuple; critical
+J1/J2 stages, stop reasons and recorded decisions retain their existing meaning.
+
+### Purposes and exact workflow triggers
+
+- **J3 (Noul)** assesses whether the evaluated revision's raw semantic evidence
+  affirmatively supports the selected policy's qualifying semantic requirements.
+  It is not a probability that the final decision is correct. It receives only
+  item name, policy category, employee justification and the matching policy.
+- A newly committed successful direct J2 `APPLIED` outcome triggers J3 for
+  `J2_UNCLEAR`, `J2_UNRELIABLE`, `J2_INCONSISTENT`,
+  `J2_SEMANTIC_LIMIT_REACHED` or `J2_UNRELATED`. Valid uncertain and unfavorable
+  J2 responses qualify; J3 adds no J2 reliability threshold.
+- A J2 `HANDOFF` does not trigger J3. That path triggers J3 only after a newly
+  `RECORDED` final `PROCESSABLE` or `POLICY_RESTRICTION` outcome, including a
+  final financial restriction. Applicable historical J1 reuse and explicitly
+  named J1/J2 technical recovery retain their saved successful provenance.
+- J1-only outcomes, critical failures, prevalidation stops, blocked, stale or
+  superseded applications, historical replay and canonical returns create no J3.
+- **J4 (Score)** assesses how completely an accepted employee response answers
+  its outstanding semantic clarification question: 0 unresolved, 1 partial,
+  2 fully answered. Fractional scores, separate confidence and all rubric
+  probabilities are retained. A high score can accompany an unfavorable J2
+  decision, including an explicitly excluded purpose.
+- `progress_claim` runs J4 for the exact committed `SEMANTIC_RESPONSE` /
+  `ADMITTED` receipt at its accepted full anchor, before critical progression.
+  Admission has already established deterministic validity; J4 adds no second
+  financial or deterministic validation stage. Call progression with that
+  response admission ID and accepted anchor after committing admission.
+- Ordinary corrections, rejected or allowance-failed admissions, technical
+  retries alone and historical replay create no J4. Carried historical response
+  consumption is insufficient to establish a new response diagnostic.
+
+Neither diagnostic changes claim decisions, lifecycle, counters, clarification
+limits, escalation or financial consumption. No diagnostic routing threshold
+exists. J4 failure does not prevent subsequent critical evaluation; later J1/J2
+failure does not suppress the already executed response diagnostic. J3 failure
+preserves the previously committed outcome and consumption. A decision does not
+await advisory J3.
+
+### Evidence, durability and historical reads
+
+J3 binds the exact committed outcome event/result anchor to the responsible
+successful J2 evaluation and its selected applicable J1. J4 binds the accepted
+response admission/revision to its consumed predecessor obligation, exact
+originally issued question event/revision/text and question-bound earlier
+evidence. That earlier evidence need not be the immediately preceding revision.
+Provenance stays outside model-facing material; later current evidence or
+regenerated questions never replace historical inputs.
+
+The runtime uses subject-derived UUID5 identities and exact versioned snapshots
+in existing evaluation storage. Creation commits before the provider call; calls
+run outside database transactions; completion commits separately. Existing
+completed or incomplete attempts replay without provider initialization or
+redispatch. Source or definition conflicts are rejected. Diagnostic integration
+adds no schema, claim event family, orchestration ledger or retry mechanism.
+
+`read_diagnostic` distinguishes absence, incomplete attempts, valid findings and
+failures, with timestamps, original response JSON, supported metadata and
+provenance. Stored `DIAGNOSTIC`/`STALE` disposition is separate from current,
+historical-state or historical-evidence attribution. Historical or stale
+findings remain usable. Reads corroborate immutable sources and never dispatch.
+Expected provider and interpretation failures remain diagnostic; failed J3 is
+shown as `UNAVAILABLE`. Absence and incomplete attempts are not failures.
+Unexpected database/programming exceptions propagate while prior commits remain
+durable. Interrupted attempts are not resumed; replay never catches up missing
+diagnostics or resumes historical handoffs.
+
+Required J4 display disclaimer:
+
+> This score indicates how completely the clarification question was answered; it does not determine reimbursement eligibility or the final decision.
+
+API/UI integration and Decision Details presentation remain deferred, including
+exposing diagnostic metadata, probabilities, failures, incomplete attempts,
+historical attribution and the disclaimer. FastAPI, background execution,
+automatic retries, reconciliation and Benefits Team case processing are outside
+this milestone's implemented scope.

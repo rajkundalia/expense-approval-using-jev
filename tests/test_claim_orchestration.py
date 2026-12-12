@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 import test_j2_application as j2_fixtures
 import test_semantic_runtime as runtime_fixtures
+from test_diagnostic_responses import body as diagnostic_body
 from test_j1_application_execution import consume
 from test_revision_admission_execution import attempt
 from test_revision_context import NOW, payload
@@ -16,7 +17,7 @@ from test_semantic_prerequisite_reader import admit
 from test_semantic_prerequisite_retry import response
 
 from expense_approval import claim_orchestration as app
-from expense_approval import employee_actions
+from expense_approval import diagnostic_runtime, employee_actions
 from expense_approval.claim_changes import cancel_claim
 from expense_approval.claim_store import get_claim
 from expense_approval.database import (
@@ -29,8 +30,25 @@ from expense_approval.revision_context import read_active_revision_context
 from expense_approval.semantic_provider import ProviderResult
 from expense_approval.settings import Settings
 
-provider = runtime_fixtures.provider
+semantic_provider = runtime_fixtures.provider
 SETTINGS = Settings(openrouter_api_key="synthetic-orchestration-key")
+
+
+@pytest.fixture
+def provider(semantic_provider, monkeypatch):
+    """Keep critical-call assertions separate while executing real diagnostics."""
+
+    class DiagnosticProvider(semantic_provider):
+        calls = []
+
+        @staticmethod
+        def respond(request):
+            return ProviderResult(response_json=json.dumps(diagnostic_body(request)))
+
+    semantic_provider.diagnostic_calls = DiagnosticProvider.calls
+    semantic_provider.diagnostic_provider = DiagnosticProvider
+    monkeypatch.setattr(diagnostic_runtime, "JevProvider", DiagnosticProvider)
+    return semantic_provider
 
 
 @pytest.fixture
@@ -179,6 +197,7 @@ def test_failed_initial_admission_never_dispatches(
         "INVALID" if failure == "invalid" else "POLICY_RESTRICTION"
     )
     assert provider.calls == [] and result.stages == ()
+    assert result.diagnostics == () and provider.diagnostic_calls == []
 
 
 @pytest.mark.parametrize("item_changed", [False, True])
@@ -236,6 +255,9 @@ def test_new_semantic_employee_action_stops_downstream_progression(
     result = submit(connection, clock)
     assert result.stop is app.ProgressStop.EMPLOYEE_ACTION
     assert len(provider.calls) == calls
+    assert [r.question_kind for r in provider.diagnostic_calls] == (
+        ["J3"] if kind == "J2" else []
+    )
     assert result.finalization is None
     assert get_claim(connection, result.target.claim_id)["status"] == "NEED_INFO"
 
@@ -285,6 +307,7 @@ def test_cancellation_during_j2_stales_application_without_finalization(
     assert result.stop is app.ProgressStop.STALE
     assert result.finalization is None and len(provider.calls) == 1
     assert result.stages[0].attempt.capture.disposition == "STALE"
+    assert [r.question_kind for r in provider.diagnostic_calls] == ["J4"]
     assert get_claim(connection, admitted.claim_id)["status"] == "CANCELLED"
 
 
@@ -296,6 +319,7 @@ def test_captured_technical_failure_is_applied_without_retry(
     assert result.stop is app.ProgressStop.TECHNICAL_FAILURE
     assert result.reason == "TECHNICAL_FAILURE"
     assert len(provider.calls) == 1 and result.finalization is None
+    assert result.diagnostics == () and provider.diagnostic_calls == []
     assert get_claim(connection, result.target.claim_id)["status"] == "HUMAN_REVIEW"
 
 

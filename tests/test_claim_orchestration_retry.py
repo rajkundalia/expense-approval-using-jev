@@ -29,6 +29,7 @@ path = fixtures.path
 connection = fixtures.connection
 clock = fixtures.clock
 provider = fixtures.provider
+semantic_provider = fixtures.semantic_provider
 SETTINGS = fixtures.SETTINGS
 
 
@@ -95,6 +96,15 @@ def test_named_retry_recovers_through_finalization_and_historical_replay(
     assert bridge.before.anchor != bridge.after.anchor
     assert result.finalization.record.after.counters == referral.record.after.counters
     assert result.finalization.record.after.counters.semantic_responses == 1
+    assert [r.question_kind for r in provider.diagnostic_calls] == ["J3"]
+    diagnostic = result.diagnostics[0].record.request.provenance
+    assert diagnostic.j2_evaluation_id == args["plan"].j2.evaluation_id
+    assert diagnostic.j2_evaluation_id != failed.evaluation_id
+    assert diagnostic.j1_evaluation_id == (
+        args["plan"].j1.evaluation_id
+        if kind == "J1"
+        else result.stages[0].application.record.assessment.saved_j1_evaluation_id
+    )
     assert (
         result.finalization.record.after.anchor.revision_id
         == args["target"].revision_id
@@ -114,6 +124,7 @@ def test_named_retry_recovers_through_finalization_and_historical_replay(
         with pytest.raises(ExecutionAdmissionConflict):
             app.progress_claim(connection, **(args | {"retry": changed}))
     assert len(provider.calls) == calls
+    assert len(provider.diagnostic_calls) == 1
 
 
 @pytest.mark.parametrize("authority", ["missing_witness", "wrong_question"])

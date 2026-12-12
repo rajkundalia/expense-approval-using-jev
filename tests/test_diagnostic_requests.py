@@ -19,6 +19,7 @@ from expense_approval.semantic_requests import _J2_POLICIES
 
 connection = j2.connection
 provider = orchestration.provider
+semantic_provider = orchestration.semantic_provider
 clock = orchestration.clock
 
 
