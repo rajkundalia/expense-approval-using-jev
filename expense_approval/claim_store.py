@@ -222,6 +222,47 @@ def get_claim(connection: sqlite3.Connection, claim_id: str) -> sqlite3.Row | No
         return cursor.fetchone()
 
 
+@dataclass(frozen=True)
+class EmployeeClaimPage:
+    claims: tuple[sqlite3.Row, ...]
+    next_offset: int | None
+
+
+def list_employee_claims(
+    connection: sqlite3.Connection,
+    *,
+    employee_id: str,
+    limit: int = 50,
+    offset: int = 0,
+) -> EmployeeClaimPage:
+    """List current claims in submitted_at/ID order within a caller snapshot.
+
+    Includes every status, scoped by the existing normalized employee identity.
+    Pagination is stable for an unchanged data set; pages across separate HTTP
+    requests do not promise a frozen history. No transaction or writes are owned.
+    """
+    employee = normalize_identity_text(employee_id)
+    if not employee:
+        raise ValueError("Employee ID must be nonblank text.")
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("Limit must be an integer from 1 to 100.")
+    if type(offset) is not int or not 0 <= offset <= 2**63 - 1:
+        raise ValueError("Offset must be a nonnegative SQLite integer.")
+    if not connection.in_transaction:
+        raise ValueError("Claim listing requires a caller-owned snapshot.")
+    with closing(connection.cursor()) as cursor:
+        cursor.row_factory = sqlite3.Row
+        rows = cursor.execute(
+            "SELECT claim_id FROM claims WHERE normalized_employee_id=? "
+            "ORDER BY submitted_at, claim_id LIMIT ? OFFSET ?",
+            (employee, limit + 1, offset),
+        ).fetchall()
+    claims = tuple(get_claim(connection, row["claim_id"]) for row in rows[:limit])
+    if any(claim is None for claim in claims):
+        raise ValueError("A claim lacks its current accepted revision.")
+    return EmployeeClaimPage(claims, offset + limit if len(rows) > limit else None)
+
+
 def list_claim_revisions(
     connection: sqlite3.Connection, claim_id: str
 ) -> list[sqlite3.Row]:

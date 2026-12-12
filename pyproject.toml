@@ -5,13 +5,17 @@ description = "Local employee expense reimbursement learning application using J
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "fastapi>=0.168.0",
     "pydantic>=2.12,<3",
+    "python-dotenv>=1.2.4",
     "typesafe-sdk==0.7.5",
     "tzdata; sys_platform == 'win32'",
+    "uvicorn>=0.56.0",
 ]
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "pytest>=8,<10",
     "ruff>=0.14,<0.15",
 ]

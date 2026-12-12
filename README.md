@@ -3173,3 +3173,52 @@ exposing diagnostic metadata, probabilities, failures, incomplete attempts,
 historical attribution and the disclaimer. FastAPI, background execution,
 automatic retries, reconciliation and Benefits Team case processing are outside
 this milestone's implemented scope.
+
+## Milestone 22 — Slice 1: local HTTP reads
+
+The FastAPI factory is `expense_approval.api:create_app`. Start the read-only
+surface on loopback with:
+
+```powershell
+uv run --locked --offline uvicorn expense_approval.api:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+`JEV_DATABASE_PATH` selects the SQLite file; the default is
+`expense-approval.sqlite3` in the launch directory. Startup creates schema v2 for
+an empty database or validates an existing database. Existing v1 databases are
+rejected without automatic upgrade. Importing the module or building the app
+factory creates no database. Each synchronous endpoint opens, uses and closes
+its own connection in its worker, with one consistent read snapshot.
+
+Dotenv is opt-in: set `$env:JEV_ENV_FILE = ".env"` before launching to load that
+exact file. There is no dotenv search or interpolation; process environment
+values override file values. The engine's `load_settings(mapping)` contract is
+unchanged. Missing/blank provider credentials do not prevent startup or reads;
+these endpoints never construct a provider or issue remote calls. The factory
+also accepts explicit database, environment, dotenv path and clock arguments.
+
+Implemented GET endpoints:
+
+- `/api/claims?employee_id=...&limit=50&offset=0`: normalized employee filtering,
+  all statuses, submitted-time/claim-ID ordering, at most 100 items per page and
+  `next_offset`. Separate pages do not promise a frozen data set during writes.
+- `/api/claims/{claim_id}`: current accepted evidence/anchor, status/reason and
+  message, four counters/limits, corroborated context/question, available actions,
+  active inability reference and authoritative named technical-retry descriptor.
+  Action availability is a snapshot observation; submitted candidate fields and
+  current command guards still require validation. Historical semantic-context
+  references have explicit attribution and do not decide newer evidence.
+- `/api/allowances?employee_id=...&invoice_date=YYYY-MM-DD`: all six policies,
+  invoice-derived calendar periods and exact INR cap/consumed/remaining strings.
+  Uncapped values are null. Reads reserve no allowance.
+
+Money and exact threshold values are decimal strings, never floating-point
+approximations. Errors use controlled codes/messages without input values,
+configuration secrets or internal exception text. OpenAPI is available at
+`/openapi.json`; the usual FastAPI documentation routes are available locally.
+
+Employee command endpoints, the precommit credential safeguard, history and
+Decision Details endpoints remain for separately authorized slices. UI work,
+interrupted-attempt reconciliation and actual Benefits Team case processing
+remain deferred. No decision gate, persistence schema or provider configuration
+was changed by this slice.

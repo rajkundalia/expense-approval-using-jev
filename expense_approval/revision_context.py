@@ -1013,7 +1013,23 @@ def _verify_history(
 def read_active_revision_context(
     connection: sqlite3.Connection, *, claim_id: str, context_event_id: str
 ) -> ContextLookup:
-    """Resolve context from the current state, then check the caller's assertion.
+    """Discover corroborated current context, then check the caller's assertion."""
+    if not isinstance(connection, sqlite3.Connection):
+        raise TypeError("Context reader requires a SQLite connection.")
+    _text(claim_id)
+    _text(context_event_id)
+    lookup = read_current_revision_context(connection, claim_id=claim_id)
+    if lookup.context is not None and lookup.event_id != context_event_id:
+        return ContextLookup(
+            lookup.event_id, lookup.context, RevisionReason.CONTEXT_MISMATCH
+        )
+    return lookup
+
+
+def read_current_revision_context(
+    connection: sqlite3.Connection, *, claim_id: str
+) -> ContextLookup:
+    """Discover current context without requiring a previously known event ID.
 
     Caller owns a transaction supplying one consistent snapshot. This reader
     neither writes nor grants current semantic execution authority. Missing or
@@ -1023,7 +1039,6 @@ def read_active_revision_context(
     if not isinstance(connection, sqlite3.Connection):
         raise TypeError("Context reader requires a SQLite connection.")
     _text(claim_id)
-    _text(context_event_id)
     if not connection.in_transaction:
         raise ValueError("Context lookup requires a caller-owned snapshot transaction.")
     claim = get_claim(connection, claim_id)
@@ -1080,13 +1095,7 @@ def read_active_revision_context(
         )
         if context.state != actual:
             raise ValueError("Authoritative context contradicts current claim.")
-        return ContextLookup(
-            authoritative_id,
-            context,
-            None
-            if context_event_id == authoritative_id
-            else RevisionReason.CONTEXT_MISMATCH,
-        )
+        return ContextLookup(authoritative_id, context, None)
     except UnsupportedClaimEvidence:
         return ContextLookup(None, None, RevisionReason.CONTEXT_UNVERIFIABLE)
     except (
