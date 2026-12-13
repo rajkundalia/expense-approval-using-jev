@@ -41,7 +41,7 @@ window.JevUI = (() => {
       const obligation = context.obligation;
       values(panel, [["Action", obligation.action], ["Reason", obligation.reason_code], ["Outstanding question", obligation.question_text], ["Question revision", obligation.question_revision], ...Object.entries(obligation.fields)]);
     } else panel.append(node("p", "No outstanding obligation is projected."));
-    panel.append(node("h3", "Server-projected action availability"), node("p", "Information only; command controls are not implemented. Availability is a snapshot and may require candidate validation."));
+    panel.append(node("h3", "Server-projected action availability"), node("p", "Availability is a snapshot and may require candidate validation. Use the explicit controls in Employee actions."));
     const actions = node("ul");
     for (const action of claim.actions) actions.append(node("li", `${action.action}: ${action.available ? "Available" : "Unavailable"}${action.reason_code ? ` · ${action.reason_code}` : ""}${action.requires_candidate_validation ? " · Candidate validation required" : ""}`));
     panel.append(actions);
@@ -83,6 +83,7 @@ window.JevUI = (() => {
     }
   }
   function clear() {
+    window.JevCommandUI?.setClaim(null);
     for (const name of ["claims", "current", "allowances"]) {
       const panel = byId(`${name}-body`);
       panel.setAttribute("aria-busy", "false");
@@ -112,11 +113,15 @@ window.JevUI = (() => {
     if (!state.employee) return;
     const employee = encodeURIComponent(state.employee);
     read("claims", `${state.employee}:${state.offset}`, `/api/claims?employee_id=${employee}&limit=50&offset=${state.offset}`, renderClaims);
-    if (state.claim) read("current", state.claim, `/api/claims/${encodeURIComponent(state.claim)}`, renderCurrent);
+    if (state.claim) read("current", state.claim, `/api/claims/${encodeURIComponent(state.claim)}`, (panel, claim) => {
+      renderCurrent(panel, claim);
+      window.JevCommandUI?.setClaim(claim);
+    });
     if (state.date) read("allowances", `${state.employee}:${state.date}`, `/api/allowances?employee_id=${employee}&invoice_date=${encodeURIComponent(state.date)}`, renderAllowances);
     else message(byId("allowances-body"), "Choose an invoice date to view allowances.");
   }
   function start() {
+    window.JevCommandUI?.start(refresh);
     clear();
     byId("employee-form").addEventListener("submit", (event) => {
       event.preventDefault(); state.employee = byId("employee").value.trim(); state.claim = null; state.offset = 0; state.previous = []; refresh();

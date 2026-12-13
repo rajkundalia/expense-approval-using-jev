@@ -6,14 +6,16 @@
   <title>Jev · Employee expenses</title>
   <link rel="stylesheet" href="/static/styles.css">
   <script src="/static/api.js" defer></script>
+  <script src="/static/commands.js" defer></script>
+  <script src="/static/command-ui.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
   <header><p class="eyebrow">Jev / Local learning demo</p><h1>Employee expenses</h1>
     <p>Review your claims and invoice-period allowances. Eligible for processing does not mean paid.</p>
-    <p>This read-only view does not submit or change claims. History and Decision Details are not available in this slice.</p>
+    <p>Submit one invoice item, respond explicitly, or review current claims. History and Decision Details are not available in this slice.</p>
   </header>
-  <nav aria-label="Page sections"><a href="#claims">Claims</a><a href="#current">Current claim</a><a href="#allowances">Allowances</a></nav>
+  <nav aria-label="Page sections"><a href="#claims">Claims</a><a href="#current">Current claim</a><a href="#employee-actions">Employee actions</a><a href="#allowances">Allowances</a><a href="#command-status">Command result</a></nav>
   <main>
     <section aria-labelledby="selection-title">
       <h2 id="selection-title">Choose an employee</h2>
@@ -29,6 +31,44 @@
       <section id="claims" aria-labelledby="claims-title"><h2 id="claims-title">Claims</h2><div id="claims-body" aria-live="polite"></div></section>
       <section id="current" aria-labelledby="current-title"><h2 id="current-title">Current claim</h2><div id="current-body" aria-live="polite"></div></section>
     </div>
+    <section id="employee-actions" aria-labelledby="actions-title">
+      <h2 id="actions-title">Employee actions</h2>
+      <p>Commands use the latest projected target. Reading, navigating and editing never change a retained request.</p>
+      <button id="new-claim" type="button">Use form for new claim</button>
+      <button id="edit-selected" type="button" disabled>Load selected evidence for revision</button>
+      <h3 id="form-mode">New claim</h3>
+      <form id="claim-form" novalidate>
+        <div class="form-grid">
+          <div><label for="claim-employee_id">Claim employee ID</label><input id="claim-employee_id" type="text"></div>
+          <div><label for="claim-merchant_name">Merchant name</label><input id="claim-merchant_name" type="text"></div>
+          <div><label for="claim-invoice_number">Invoice number</label><input id="claim-invoice_number" type="text"></div>
+          <div><label for="claim-invoice_date">Invoice date (YYYY-MM-DD)</label><input id="claim-invoice_date" type="text" placeholder="YYYY-MM-DD"></div>
+          <div><label for="claim-invoice_line_number">Invoice line number (optional; defaults to 1)</label><input id="claim-invoice_line_number" type="text" inputmode="numeric"></div>
+          <div><label for="claim-invoice_item_name">Invoice Item Name</label><input id="claim-invoice_item_name" type="text"></div>
+          <div><label for="claim-invoice_item_amount">Invoice item amount · INR</label><input id="claim-invoice_item_amount" type="text" inputmode="decimal"></div>
+          <div><label for="claim-requested_reimbursement">Requested reimbursement · INR</label><input id="claim-requested_reimbursement" type="text" inputmode="decimal"></div>
+          <div><label for="claim-reimbursement_category">Reimbursement category</label><select id="claim-reimbursement_category"><option value="">Choose category</option><option>WELLNESS</option><option>SMARTPHONE</option><option>BROADBAND</option><option>MOBILE_BILL</option><option>BUSINESS_HOTEL</option><option>BUSINESS_TRANSPORT</option></select></div>
+        </div>
+        <label for="claim-employee_justification">Employee justification / revised explanation</label><textarea id="claim-employee_justification" rows="4"></textarea>
+        <label for="revision-action">Explicit revision action (revisions only)</label><select id="revision-action"><option value="">Choose an explicit revision action</option></select>
+        <p>Ordinary correction and counted responses are separate actions. Review the current question and counters before choosing.</p>
+        <label><input id="resolves-inability" type="checkbox" disabled> Explicitly assert resolution of the selected claim's active inability report</label>
+        <button id="submit-evidence" type="submit">Submit entered evidence</button>
+      </form>
+      <p id="form-feedback" role="status"></p>
+      <h3>Other actions on the selected claim</h3>
+      <label for="inability-kind">Component inability assertion</label><select id="inability-kind"><option value="COMPONENT_UNIDENTIFIABLE">Cannot identify the component</option><option value="COMPONENT_AMOUNT_UNIDENTIFIABLE">Cannot identify its actual amount</option><option value="INSEPARABLE_BUNDLE">Inseparable bundle</option></select>
+      <button id="report-inability" type="button" disabled>Report component inability</button>
+      <label for="cancellation-reason">Cancellation reason (optional)</label><input id="cancellation-reason" type="text">
+      <button id="cancel-claim" type="button" disabled>Cancel selected claim</button>
+      <button id="retry-claim" type="button" disabled>Retry named critical failure</button>
+    </section>
+    <section id="command-status" aria-labelledby="command-title">
+      <h2 id="command-title">Retained command and POST result</h2>
+      <div id="retained-command" role="status"></div>
+      <button id="resubmit-command" type="button" disabled>Resubmit exact command</button><button id="forget-command" type="button" disabled>Forget unresolved command</button>
+      <div id="command-receipt" aria-live="polite"></div>
+    </section>
     <section id="allowances" aria-labelledby="allowances-title"><h2 id="allowances-title">Invoice-period allowances</h2><div id="allowances-body" aria-live="polite"></div></section>
   </main>
   <footer>Manually entered evidence is unverified. No payment or Benefits Team case processing is provided.</footer>
