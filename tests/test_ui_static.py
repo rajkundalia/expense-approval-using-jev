@@ -25,6 +25,7 @@ def test_ui_assets_and_api_survive_other_launch_directory(tmp_path, monkeypatch)
             ("api.js", "javascript"),
             ("commands.js", "javascript"),
             ("command-ui.js", "javascript"),
+            ("history.js", "javascript"),
             ("styles.css", "text/css"),
         ):
             response = client.get(f"/static/{asset}")

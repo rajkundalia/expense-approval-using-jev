@@ -84,10 +84,10 @@ window.JevUI = (() => {
   }
   function clear() {
     window.JevCommandUI?.setClaim(null);
-    for (const name of ["claims", "current", "allowances"]) {
+    for (const name of ["claims", "current", "allowances", "history", "decision-details"]) {
       const panel = byId(`${name}-body`);
       panel.setAttribute("aria-busy", "false");
-      message(panel, name === "current" ? "Select a claim to view current details." : "Choose an employee to load this view.");
+      message(panel, ["current", "history", "decision-details"].includes(name) ? "Select a claim to view current details, History and Decision Details." : "Choose an employee to load this view.");
     }
   }
   function renderClaims(panel, page) {
@@ -117,6 +117,10 @@ window.JevUI = (() => {
       renderCurrent(panel, claim);
       window.JevCommandUI?.setClaim(claim);
     });
+    if (state.claim && window.JevHistory) {
+      read("history", state.claim, `/api/claims/${encodeURIComponent(state.claim)}/history`, window.JevHistory.history);
+      read("decision-details", state.claim, `/api/claims/${encodeURIComponent(state.claim)}/decision-details`, window.JevHistory.decisionDetails);
+    }
     if (state.date) read("allowances", `${state.employee}:${state.date}`, `/api/allowances?employee_id=${employee}&invoice_date=${encodeURIComponent(state.date)}`, renderAllowances);
     else message(byId("allowances-body"), "Choose an invoice date to view allowances.");
   }

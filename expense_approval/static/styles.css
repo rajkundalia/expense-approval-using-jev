@@ -21,4 +21,7 @@ dt { font-weight: 600; } dd { margin: 0; white-space: pre-wrap; overflow-wrap: a
 .error { color: #9a3022; } .table-wrap { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; } th, td { text-align: left; padding: .7rem; border-bottom: 1px solid #d5dfd7; vertical-align: top; }
 footer { font-size: .9rem; }
+details { border: 1px solid #d5dfd7; border-radius: .35rem; padding: .8rem; margin: .65rem 0; overflow-wrap: anywhere; }
+summary { cursor: pointer; font-weight: 600; } details > dl, details > div { margin-top: 1rem; }
+.history-group { margin-top: 1.5rem; } dd dl { display: block; } dd dt { margin-top: .4rem; }
 @media (max-width: 740px) { .layout { grid-template-columns: 1fr; } section { padding: 1rem; } dl { grid-template-columns: 1fr; } dd { margin-bottom: .6rem; } }

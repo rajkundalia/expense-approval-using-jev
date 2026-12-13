@@ -22,7 +22,7 @@ function memoryStorage() {
     removeItem(key) { if (this.failRemove) throw new Error('remove unavailable'); entries.delete(key); },
   };
 }
-function setup(commands = false, storage = memoryStorage()) {
+function setup(commands = false, storage = memoryStorage(), history = false) {
   const elements = new Map(); const calls = []; let sequence = 0;
   const uuid = () => `00000000-0000-4000-8000-${String(++sequence).padStart(12, '0')}`;
   const window = {
@@ -35,6 +35,7 @@ function setup(commands = false, storage = memoryStorage()) {
   };
   const context = vm.createContext({ window, document, console });
   const files = commands ? ['api.js', 'commands.js', 'command-ui.js', 'app.js'] : ['api.js', 'app.js'];
+  if (history) files.splice(files.length - 1, 0, 'history.js');
   for (const file of files) vm.runInContext(fs.readFileSync(path.join(__dirname, '../expense_approval/static', file), 'utf8'), context);
   return { window, calls, uuid, storage, el: document.getElementById, employee(value) { document.getElementById('employee').value = value; document.getElementById('employee').fire('input'); document.getElementById('employee-form').fire('submit'); } };
 }

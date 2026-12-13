@@ -8,14 +8,15 @@
   <script src="/static/api.js" defer></script>
   <script src="/static/commands.js" defer></script>
   <script src="/static/command-ui.js" defer></script>
+  <script src="/static/history.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
   <header><p class="eyebrow">Jev / Local learning demo</p><h1>Employee expenses</h1>
     <p>Review your claims and invoice-period allowances. Eligible for processing does not mean paid.</p>
-    <p>Submit one invoice item, respond explicitly, or review current claims. History and Decision Details are not available in this slice.</p>
+    <p>Submit one invoice item, respond explicitly, or review current claims and their saved history.</p>
   </header>
-  <nav aria-label="Page sections"><a href="#claims">Claims</a><a href="#current">Current claim</a><a href="#employee-actions">Employee actions</a><a href="#allowances">Allowances</a><a href="#command-status">Command result</a></nav>
+  <nav aria-label="Page sections"><a href="#claims">Claims</a><a href="#current">Current claim</a><a href="#employee-actions">Employee actions</a><a href="#allowances">Allowances</a><a href="#command-status">Command result</a><a href="#history">History</a><a href="#decision-details">Decision Details</a></nav>
   <main>
     <section aria-labelledby="selection-title">
       <h2 id="selection-title">Choose an employee</h2>
@@ -70,6 +71,8 @@
       <div id="command-receipt" aria-live="polite"></div>
     </section>
     <section id="allowances" aria-labelledby="allowances-title"><h2 id="allowances-title">Invoice-period allowances</h2><div id="allowances-body" aria-live="polite"></div></section>
+    <section id="history" aria-labelledby="history-title"><h2 id="history-title">History</h2><div id="history-body" aria-live="polite"></div></section>
+    <section id="decision-details" aria-labelledby="decision-title"><h2 id="decision-title">Developer Decision Details</h2><details><summary>Expand saved decision and diagnostic details</summary><div id="decision-details-body" aria-live="polite"></div></details></section>
   </main>
   <footer>Manually entered evidence is unverified. No payment or Benefits Team case processing is provided.</footer>
 </body>
