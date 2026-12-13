@@ -62,12 +62,14 @@ window.JevCommandUI = (() => {
     if (body.command_result) {
       const result = body.command_result;
       panel.append(text("p", `Command result (admission/action${body.replayed ? "; historical replay" : ""}): ${result.outcome} · ${result.reason_code}`));
+      if (result.allowance_restriction_message) panel.append(text("p", result.allowance_restriction_message));
       for (const issue of Array.isArray(result.validation_issues) ? result.validation_issues : []) panel.append(text("p", `${Array.isArray(issue?.location) ? issue.location.join(".") : "Validation"}: ${issue?.message} (${issue?.code})`));
     }
     if (body.progression) {
       panel.append(text("p", `Progression: ${body.progression.stop} · ${body.progression.reason_code}`));
       for (const stage of Array.isArray(body.progression.stages) ? body.progression.stages : []) panel.append(text("p", `${stage?.question_kind}: ${stage?.completion}; application ${stage?.application_outcome || "not recorded"}`));
       if (body.progression.recorded_outcome) panel.append(text("p", `Recorded progression outcome: ${body.progression.recorded_outcome.outcome} · ${body.progression.recorded_outcome.reason_code}`));
+      if (body.progression.recorded_outcome?.allowance_restriction_message) panel.append(text("p", body.progression.recorded_outcome.allowance_restriction_message));
       if (body.progression.diagnostic_configuration_issue) panel.append(text("p", body.progression.diagnostic_configuration_issue.message));
     }
     // This snapshot belongs to the POST receipt, never to the selected current view.

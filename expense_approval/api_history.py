@@ -6,6 +6,12 @@ from dataclasses import asdict
 from expense_approval import api_reads
 from expense_approval._revision_admission_replay import _corroborate_revision_receipt
 from expense_approval._semantic_execution_codec import _decode, _object
+from expense_approval.api_allowance import (
+    UNAVAILABLE,
+    producer_message,
+    restriction_message,
+    select_current_producer,
+)
 from expense_approval.api_commands import _initial_anchor
 from expense_approval.api_history_models import (
     ChoiceHistoryView,
@@ -134,6 +140,18 @@ def _operation(connection, event, current, revisions):
     """Read only supported receipt families; opaque event details stay private."""
     kind, identifier = event["event_kind"], event["event_id"]
     base = dict(operation_id=identifier, kind=kind, occurred_at=event["occurred_at"])
+    unavailable = (
+        UNAVAILABLE
+        if kind
+        in (
+            "INITIAL_CLAIM_RESTRICTED",
+            "CLAIM_REVISION_RESTRICTED",
+            "PRE_EXECUTION_ALLOWANCE_RECORDED",
+            "FINAL_PROCESSING_RECORDED",
+        )
+        and event["to_status"] == "POLICY_RESTRICTION"
+        else None
+    )
     record = None
     before = after = target = None
     evaluation = j2_id = selected_j1 = handoff = None
@@ -201,7 +219,9 @@ def _operation(connection, event, current, revisions):
                 node.get("format") != "initial-admission-receipt"
                 or node.get("version") != 1
             ):
-                return OperationHistoryView(**base, support="UNSUPPORTED"), None
+                return OperationHistoryView(
+                    **base, support="UNSUPPORTED", message=unavailable
+                ), None
             record, _, _ = _read_initial_receipt(connection, event)
             after = _initial_anchor(record)
             outcome, reason = record.outcome.value, record.reason_code.value
@@ -217,7 +237,9 @@ def _operation(connection, event, current, revisions):
                 node.get("format") != "revision-admission-receipt"
                 or node.get("version") != 1
             ):
-                return OperationHistoryView(**base, support="UNSUPPORTED"), None
+                return OperationHistoryView(
+                    **base, support="UNSUPPORTED", message=unavailable
+                ), None
             _, record, _ = _corroborate_revision_receipt(connection, event)
             before, after, target = (
                 record.before.anchor,
@@ -260,13 +282,15 @@ def _operation(connection, event, current, revisions):
         else:
             return None, None
     except _UNSUPPORTED:
-        return OperationHistoryView(**base, support="UNSUPPORTED"), None
+        return OperationHistoryView(
+            **base, support="UNSUPPORTED", message=unavailable
+        ), None
     return OperationHistoryView(
         **base,
         support="SUPPORTED",
         outcome=outcome,
         reason_code=reason,
-        message=_message(reason),
+        message=restriction_message(record) or _message(reason),
         benefits_team_guidance=benefits_team_guidance(
             status=after.status, reason_code=reason
         ),
@@ -693,16 +717,7 @@ def history(connection, *, claim_id):
 def decision_details(connection, *, claim_id):
     projected = history(connection, claim_id=claim_id)
     summary = api_reads.claim_summary(get_claim(connection, claim_id))
-    producers = [
-        op
-        for op in projected.operations
-        if op.support == "SUPPORTED"
-        and op.produces_state
-        and op.after == projected.current_anchor
-    ]
-    if len(producers) > 1:
-        raise ValueError("Multiple current state producers.")
-    producer = producers[0] if producers else None
+    producer = select_current_producer(projected.operations, projected.current_anchor)
     context = read_current_revision_context(connection, claim_id=claim_id)
     semantic_id = (
         context.context.last_semantic_decision_event_id if context.context else None
@@ -718,7 +733,7 @@ def decision_details(connection, *, claim_id):
         claim_id=claim_id,
         current_anchor=projected.current_anchor,
         current_reason_code=summary.reason_code,
-        message=summary.message,
+        message=producer_message(producer, summary.reason_code) or summary.message,
         benefits_team_guidance=summary.benefits_team_guidance,
         current_state_support="SUPPORTED" if producer else "UNSUPPORTED",
         current_state_event_id=producer.operation_id if producer else None,

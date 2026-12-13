@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from expense_approval import api_reads
 from expense_approval import claim_orchestration as orchestration
+from expense_approval.api_allowance import restriction_message
 from expense_approval.api_models import (
     AnchorView,
     CancellationCommand,
@@ -140,6 +141,7 @@ def _admission_view(result, initial):
         anchor=_anchor(_initial_anchor(result) if initial else result.after.anchor),
         attempted_revision_id=None if initial else result.attempted_revision_id,
         validation_issues=[asdict(issue) for issue in result.validation_issues],
+        allowance_restriction_message=restriction_message(result),
     )
 
 
@@ -150,6 +152,7 @@ def _record_view(record):
         outcome=record.outcome.value,
         reason_code=record.reason,
         anchor=_anchor(record.after.anchor),
+        allowance_restriction_message=restriction_message(record),
     )
 
 

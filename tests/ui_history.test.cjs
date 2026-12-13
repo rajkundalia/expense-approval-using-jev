@@ -12,6 +12,18 @@ const diagnostic = (question_kind, completion, attribution = 'HISTORICAL_STATE')
 const historyData = (id = 'claim') => ({ claim_id: id, current_anchor: claim(id).anchor, revisions: [], events: [], operations: [], evaluations: [], diagnostics: [] });
 const detailsData = (id = 'claim') => ({ ...historyData(id), message: 'Excluded purpose', current_reason_code: 'J2_UNRELATED', current_state_support: 'SUPPORTED', current_state_event_id: 'current', current_state_producer: operation('producer', 'POLICY_RESTRICTION'), current_decision: operation('decision', 'POLICY_RESTRICTION'), retained_semantic_reference: operation('retained', 'NEED_INFO', 'HISTORICAL_EVIDENCE') });
 
+test('History and Decision Details preserve saved restriction explanations and unavailable provenance', () => {
+  const ui = uiSetup(); const message = 'Attempted INR 3500.010 exceeds saved INR -0.01 for BROADBAND (MONTHLY 2026-09). <b>literal</b>';
+  const data = detailsData(); data.message = message;
+  data.operations = [{ ...operation('restriction', 'POLICY_RESTRICTION'), message, attempted_revision_id: 'attempted', attribution: 'HISTORICAL_EVIDENCE' }, { ...operation('unsupported', null), support: 'UNSUPPORTED', message: 'The recorded allowance-restriction amount explanation is unavailable.' }];
+  data.current_decision = data.operations[0]; data.current_state_producer = data.operations[0];
+  for (const [name, render] of [['history', ui.window.JevHistory.history], ['decision-details', ui.window.JevHistory.decisionDetails]]) {
+    const panel = ui.el(`${name}-body`); render(panel, data);
+    assert.ok(panel.textContent.includes(message)); assert.match(panel.textContent, /HISTORICAL_EVIDENCE/);
+    assert.match(panel.textContent, /explanation is unavailable/); assert.equal(panel.find('b').length, 0);
+  }
+});
+
 test('Decision Details keeps current authority separate from historical interpretations and favorable diagnostics', () => {
   const ui = uiSetup(); const data = detailsData(); data.evaluations = [choice('J1'), choice('J2')]; data.diagnostics = [diagnostic('J3', 'FINDING'), diagnostic('J4', 'FINDING')];
   ui.window.JevHistory.decisionDetails(ui.el('decision-details-body'), data);

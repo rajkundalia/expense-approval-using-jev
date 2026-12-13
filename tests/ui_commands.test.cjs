@@ -284,3 +284,21 @@ test('latest rollback preserves previously known source across ambiguity and rel
   assert.match(state.slot.label, /previously known admission\/source is preserved/);
   assert.equal(state.slot.serialized, h.calls[0].options.body);
 });
+
+test('saved allowance explanations render safely in independent command and progression receipts', async () => {
+  for (const progression of [false, true]) {
+    const ui = setup(true); ui.el('claim-employee_id').value = 'employee';
+    ui.el('claim-form').fire('submit');
+    const post = ui.calls[0], request = JSON.parse(post.options.body);
+    const message = 'Requested INR 99999999999999.010 exceeds recorded INR -0.01 for BROADBAND (MONTHLY 2026-09). <b>saved</b>';
+    const body = bodyFor({ kind: 'initial', body: request });
+    if (progression) body.progression = { stop: 'DECIDED', reason_code: 'FINAL_ALLOWANCE_EXCEEDED', stages: [], recorded_outcome: { outcome: 'POLICY_RESTRICTION', reason_code: 'FINAL_ALLOWANCE_EXCEEDED', allowance_restriction_message: message } };
+    else { body.command_result.outcome = 'POLICY_RESTRICTION'; body.command_result.allowance_restriction_message = message; }
+    ui.employee('another'); respond(post, body, 201); await flush();
+    assert.ok(ui.el('command-receipt').textContent.includes(message));
+    assert.equal(ui.el('command-receipt').find('b').length, 0);
+    assert.match(ui.el('current-body').textContent, /Select a claim/);
+    ui.calls.at(-1).reject(new Error('read failed')); await flush();
+    assert.ok(ui.el('command-receipt').textContent.includes(message));
+  }
+});

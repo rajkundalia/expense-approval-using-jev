@@ -298,6 +298,7 @@ class CommandResultView(WireModel):
     anchor: AnchorView | None = None
     attempted_revision_id: str | None = None
     validation_issues: list[FieldIssueView] = Field(default_factory=list)
+    allowance_restriction_message: str | None = None
 
 
 class StageResultView(WireModel):

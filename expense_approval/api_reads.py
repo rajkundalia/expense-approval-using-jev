@@ -13,6 +13,7 @@ from expense_approval.allowance_policy import (
     get_allowance_policy,
 )
 from expense_approval.allowance_store import read_consumed_allowance
+from expense_approval.api_allowance import current_message
 from expense_approval.api_models import (
     ActionView,
     AllowancesView,
@@ -303,7 +304,15 @@ def current_claim(connection, *, claim_id, settings):
         )
     )
     return CurrentClaim(
-        **summary.model_dump(),
+        **(
+            summary.model_dump()
+            | {
+                "message": current_message(
+                    connection, summary.anchor, summary.reason_code
+                )
+                or summary.message
+            }
+        ),
         evidence=evidence,
         evidence_support="SUPPORTED" if current is not None else "UNSUPPORTED",
         counters={

@@ -138,3 +138,13 @@ test('switching claims rejects the older success and terminal details stay read-
   assert.doesNotMatch(ui.el('current-body').textContent, /CANCELLED/);
   assert.equal(ui.el('current-body').find('button').length, 0);
 });
+
+test('current restriction message preserves attempted amounts independently of accepted evidence', () => {
+  const ui = setup(); const message = 'Attempted revision INR 3500.010 exceeds saved INR -0.01 for BROADBAND (MONTHLY 2026-09). Accepted evidence preserved.';
+  ui.window.JevUI.renderCurrent(ui.el('current-body'), {
+    ...summary('claim', 'POLICY_RESTRICTION'), message,
+    evidence: { requested_reimbursement: '1000.00', reimbursement_category: 'WELLNESS' }, counters: {}, context: {}, actions: [],
+  });
+  const text = ui.el('current-body').textContent;
+  assert.ok(text.includes(message)); assert.ok(text.includes('1000.00')); assert.ok(text.includes('WELLNESS'));
+});
