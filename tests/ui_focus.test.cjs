@@ -1,0 +1,43 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { setup, memoryStorage, flush, respond, claim, bodyFor } = require('./ui_test_helpers.cjs');
+
+test('selection and pagination move focus to stable headings without stale reads stealing it', async () => {
+  const ui = setup(true, memoryStorage(), true); ui.employee('employee');
+  respond(ui.calls[0], { items: [{ ...claim(), requested_reimbursement: '1000.00' }], offset: 0, next_offset: 50 }); await flush();
+  ui.el('claims-body').find('button')[0].fire('click');
+  assert.equal(ui.document.activeElement, ui.el('current-title'));
+  const old = ui.calls.find(call => call.url === '/api/claims/claim');
+  respond(ui.calls[1], { items: [{ ...claim(), requested_reimbursement: '1000.00' }], offset: 0, next_offset: 50 }); await flush();
+  ui.el('claims-body').find('button').at(-1).fire('click');
+  assert.equal(ui.document.activeElement, ui.el('claims-title'));
+  respond(old, claim()); await flush(); assert.equal(ui.document.activeElement, ui.el('claims-title'));
+  respond(ui.calls.at(-1), { items: [], offset: 50, next_offset: null }); await flush();
+  ui.el('claims-body').find('button')[0].fire('click');
+  assert.equal(ui.document.activeElement, ui.el('claims-title'));
+});
+
+test('disabling a focused submission control moves focus to the stable retained notice', async () => {
+  const ui = setup(true); ui.el('submit-evidence').focus(); ui.el('claim-form').fire('submit');
+  assert.equal(ui.document.activeElement, ui.el('retained-command'));
+  const post = ui.calls[0]; const spec = { kind: 'initial', body: JSON.parse(post.options.body) };
+  // A response must not take focus back after the employee moves elsewhere.
+  ui.el('employee').focus(); respond(post, bodyFor(spec), 201); await flush();
+  assert.equal(ui.document.activeElement, ui.el('employee'));
+  ui.el('submit-evidence').focus(); ui.el('claim-form').fire('submit');
+  ui.calls[1].reject(new Error('ambiguous')); await flush();
+  ui.el('resubmit-command').focus(); ui.el('resubmit-command').fire('click');
+  assert.equal(ui.document.activeElement, ui.el('retained-command'));
+  respond(ui.calls[2], bodyFor({ kind: 'initial', body: JSON.parse(ui.calls[2].options.body) }, { replayed: true }), 201); await flush();
+  assert.equal(ui.document.activeElement, ui.el('retained-command'));
+});
+
+test('storage denial and explicit forgetting retain useful focus without sending a request', async () => {
+  const storage = memoryStorage(); const ui = setup(true, storage); storage.failSet = true;
+  ui.el('submit-evidence').focus(); ui.el('claim-form').fire('submit'); await flush();
+  assert.equal(ui.calls.length, 0); assert.equal(ui.document.activeElement, ui.el('retained-command'));
+  assert.match(ui.el('retained-command').textContent, /storage write failed/);
+  ui.el('forget-command').focus(); ui.el('forget-command').fire('click');
+  assert.equal(ui.document.activeElement, ui.el('retained-command'));
+  assert.equal(ui.el('submit-evidence').disabled, false);
+});

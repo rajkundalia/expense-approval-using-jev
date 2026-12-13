@@ -98,14 +98,14 @@ window.JevUI = (() => {
       const button = node("button", `${claim.anchor.claim_id} · ${status(claim.anchor)} · INR ${claim.requested_reimbursement}`);
       button.type = "button";
       button.setAttribute("aria-pressed", String(state.claim === claim.anchor.claim_id));
-      button.addEventListener("click", () => { state.claim = claim.anchor.claim_id; refresh(); });
+      button.addEventListener("click", () => { state.claim = claim.anchor.claim_id; refresh(); byId("current-title").focus(); });
       const item = node("li"); item.append(button, node("p", claim.message)); list.append(item);
     }
     panel.append(list);
     const previous = node("button", "Previous page"); previous.type = "button"; previous.disabled = !state.previous.length;
-    previous.addEventListener("click", () => { state.offset = state.previous.pop(); state.claim = null; refresh(); });
+    previous.addEventListener("click", () => { state.offset = state.previous.pop(); state.claim = null; refresh(); byId("claims-title").focus(); });
     const next = node("button", "Next page"); next.type = "button"; next.disabled = page.next_offset === null;
-    next.addEventListener("click", () => { state.previous.push(state.offset); state.offset = page.next_offset; state.claim = null; refresh(); });
+    next.addEventListener("click", () => { state.previous.push(state.offset); state.offset = page.next_offset; state.claim = null; refresh(); byId("claims-title").focus(); });
     panel.append(previous, next);
   }
   function refresh() {

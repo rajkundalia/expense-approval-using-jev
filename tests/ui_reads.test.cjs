@@ -14,6 +14,7 @@ class Element {
   setAttribute(key, value) { this.attributes[key] = value; }
   addEventListener(event, listener) { this.listeners[event] = listener; }
   fire(event) { this.listeners[event]?.({ preventDefault() {} }); }
+  focus() {}
   find(tag) { return this.children.flatMap(child => [ ...(child.tag === tag ? [child] : []), ...child.find(tag) ]); }
 }
 function setup() {

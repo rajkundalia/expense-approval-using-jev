@@ -42,6 +42,8 @@ window.JevCommandUI = (() => {
     updateControls();
   }
   function renderState(state) {
+    const active = document.activeElement;
+    const activeCommandControl = ["submit-evidence", "report-inability", "cancel-claim", "retry-claim", "resubmit-command", "forget-command"].includes(active?.id);
     const panel = byId("retained-command"); panel.replaceChildren();
     if (state.slot) {
       panel.append(text("p", `${state.slot.kind} · ${state.slot.endpoint} · ${state.slot.phase}`), text("p", state.slot.label));
@@ -50,6 +52,7 @@ window.JevCommandUI = (() => {
     if (state.storageError) panel.append(text("p", state.storageError));
     if (state.receipt) renderReceipt(state.receipt);
     updateControls();
+    if (activeCommandControl && active.disabled) byId("retained-command").focus();
   }
   function renderReceipt(receipt) {
     const panel = byId("command-receipt"); panel.replaceChildren();

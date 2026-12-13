@@ -11,6 +11,7 @@ class Element {
   setAttribute(key, value) { this.attributes[key] = value; }
   addEventListener(event, listener) { this.listeners[event] = listener; }
   fire(event) { this.listeners[event]?.({ preventDefault() {} }); }
+  focus() { this.onFocus?.(); }
   find(tag) { return this.children.flatMap(child => [ ...(child.tag === tag ? [child] : []), ...child.find(tag) ]); }
 }
 function memoryStorage() {
@@ -30,14 +31,14 @@ function setup(commands = false, storage = memoryStorage(), history = false) {
     sessionStorage: storage, crypto: { randomUUID: uuid }, confirm: () => true,
   };
   const document = {
-    getElementById(id) { if (!elements.has(id)) elements.set(id, new Element('div')); return elements.get(id); },
+    getElementById(id) { if (!elements.has(id)) { const element = new Element('div'); element.id = id; element.onFocus = () => { document.activeElement = element; }; elements.set(id, element); } return elements.get(id); },
     createElement(tag) { return new Element(tag); },
   };
   const context = vm.createContext({ window, document, console });
   const files = commands ? ['api.js', 'commands.js', 'command-ui.js', 'app.js'] : ['api.js', 'app.js'];
   if (history) files.splice(files.length - 1, 0, 'history.js');
   for (const file of files) vm.runInContext(fs.readFileSync(path.join(__dirname, '../expense_approval/static', file), 'utf8'), context);
-  return { window, calls, uuid, storage, el: document.getElementById, employee(value) { document.getElementById('employee').value = value; document.getElementById('employee').fire('input'); document.getElementById('employee-form').fire('submit'); } };
+  return { window, document, calls, uuid, storage, el: document.getElementById, employee(value) { document.getElementById('employee').value = value; document.getElementById('employee').fire('input'); document.getElementById('employee-form').fire('submit'); } };
 }
 const flush = () => new Promise(resolve => setImmediate(resolve));
 function respond(call, body, status = 200) { call.resolve({ status, ok: status < 400, json: async () => body }); }

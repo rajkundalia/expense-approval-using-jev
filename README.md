@@ -3372,3 +3372,130 @@ display includes:
 Automatic retries, interrupted-work reconciliation, a command ledger, UI/static
 assets, payments and actual Benefits Team case processing remain outside this
 implementation. Benefits Team guidance is referral information only.
+
+
+## Milestone 23 — Local employee UI and usage
+
+This section supersedes the earlier UI/static-asset deferrals. The basic employee
+page is served by the same FastAPI process as the ten API endpoints. No frontend
+build, separate web server, authentication, deployment or payment is provided.
+
+### Launch locally
+
+Use the existing locked environment. If you do not already have a local `.env`,
+copy `.env.example` to `.env` and replace its placeholder API key before remote
+work. From the repository directory, run:
+
+```powershell
+$env:JEV_ENV_FILE = ".env"
+uv run --locked --offline uvicorn expense_approval.api:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+Open [the employee UI](http://127.0.0.1:8000/). Local API documentation remains at
+[/docs](http://127.0.0.1:8000/docs). `.env` loading is explicit; process variables
+override it. `JEV_DATABASE_PATH` chooses the SQLite file, relative to the launch
+directory unless absolute. Assets resolve relative to the application module.
+
+Startup, reads, cancellation and inability reporting need no provider key.
+Fresh admissions that require remote work need the developer's configured
+`OPENROUTER_API_KEY`; missing credentials can roll back the latest admission.
+A nonblank but rejected key follows the recorded technical-failure path. Never
+enter keys into claim evidence or browser controls.
+
+### Employee workflows and views
+
+- Enter an Employee ID and choose **Load employee** to filter claims, including
+  terminal claims. **Previous page** and **Next page** follow the API's pagination;
+  separate pages and read panels are separate snapshots, not a frozen session.
+- **Use form for new claim** preserves entered form values. Enter the claim's
+  employee ID explicitly (the list filter does not fill it), merchant, invoice
+  number/date, Invoice Item Name, item amount, category, requested reimbursement
+  and justification. Line number is optional and defaults to 1; use the actual
+  line number for distinct invoice lines. Money is entered as INR decimal text;
+  the server validates it and never silently reduces the request.
+- Select a claim to inspect its current evidence, status/reason, independent
+  counters, outstanding question and projected actions. `PROCESSABLE` means
+  eligible for processing, not paid. Benefits Team guidance is referral only.
+- For a revision, choose **Load selected evidence for revision** and confirm
+  replacement of unsaved form edits. Choose the explicit ordinary-correction or
+  counted-response action, edit the complete evidence and submit. An unchanged
+  anchor refresh preserves the draft/action; a changed anchor blocks submission
+  without rebasing dirty evidence. Explicitly review/reload current evidence to
+  establish a new binding and choose the action again.
+- Use the explicit component-inability kind to report an unidentifiable component,
+  amount or inseparable bundle. To assert resolution, load its current evidence,
+  choose an available revision action and check the active-report resolution
+  assertion. Cancellation and **Retry named critical failure** use only projected
+  availability and exact current coordinates; retry targets the named J1/J2
+  failure. No frontend routing, allocation or retry selection is performed.
+- Choose an allowance invoice date separately for the selected employee's period.
+  Amounts are exact strings, uncapped policies are labelled, and no reservation
+  is made. **History** includes failed revisions and typed captures. Expand
+  **Developer Decision Details** and individual records for saved distributions,
+  thresholds, authority, version attribution and J3/J4 diagnostics. Historical
+  favorable findings do not become current decisions; diagnostics never override
+  eligibility. J4 includes its full informational disclaimer.
+
+Keyboard activation of claim selection and pagination moves focus to stable
+headings. A focused command button moves focus to the retained-command notice
+when submission disables it. Read refreshes preserve entered form evidence.
+
+### Retained requests, errors and incomplete work
+
+One unresolved command is frozen and saved in `sessionStorage` before dispatch.
+Navigation and edits cannot replace its endpoint, IDs, execution plan or payload;
+new commands are blocked until it is resolved or explicitly forgotten. If initial
+storage fails, nothing is sent. Subsequent storage failures keep identities in
+memory and block replacement; keep that tab open and follow its storage message.
+A failed local retirement can be retried without sending another POST.
+
+After an ambiguous response or reload, use **Resubmit exact command** explicitly.
+Reload never sends automatically. It repeats the original bytes and IDs; changed
+evidence/actions or a new named retry are new logical commands. Storage is scoped
+to the browser tab's session; recovery across browser closure is not guaranteed.
+**Forget unresolved command** requires confirmation: it removes local tracking
+only, does not cancel/undo persisted work, and another command can conflict or
+duplicate work. Forgetting is disabled while submission is in flight.
+
+The last POST result is separate from the refreshed current claim. A failed GET
+cannot invalidate a definitive receipt. Validation/conflict results, provider
+configuration issues and uncertainty are distinct. A rollback message applies to
+the latest invocation; earlier uncertainty and known source information remain
+visible when unresolved. Exact replay can return historical admission without
+continuing execution; there is no general cross-command exactly-once guarantee.
+
+An admitted claim, captured-but-unapplied evaluation or unfinished handoff can
+remain incomplete with no recovery action. **No completed decision recorded**
+does not promise active/background work or eventual completion. There is no
+automatic retry, resumption, reconciliation or diagnostic catch-up. Refresh reads
+observes data only. J3/J4 absence, failure and incomplete states stay distinct.
+
+### Representative examples and focused UI checks
+
+Use unique invoice/line identities and a date inside the original submission
+window. Semantic outcomes vary by model; these are educational scenarios:
+
+| Example | What to inspect |
+|---|---|
+| Wellness running shoes, employee's daily running | Matching category/purpose; eligible processing still requires final financial checks. |
+| Gift for someone else or movie/entertainment purpose | Excluded purpose; favorable diagnostic scores cannot override a restriction. |
+| Garmin selected as Smartphone; an iPad selected as a covered category | Explicit category correction or uncovered-item outcome, without silent recategorization. |
+| Vague business journey versus an exceptional client meeting | Outstanding broad question versus clear legitimate business purpose. |
+| Mobile plan with complimentary streaming versus separately charged streaming | Correct cellular component and actual charge; never invent a split. |
+| Partially answered clarification | Explicit counted semantic response, saved J4 rubric and independent J2 decision. |
+| Too-old invoice, insufficient balance, repeated invoice line | Validation with no new claim, persisted allowance restriction, and duplicate conflict respectively. |
+
+Focused checks use isolated data and controlled/forbidden providers:
+
+```powershell
+$env:UV_CACHE_DIR = "$PWD/.uv-cache"
+$env:TEMP = "$PWD/.tmp"
+$env:TMP = "$PWD/.tmp"
+uv run --python 3.12.14 --locked --offline pytest tests/test_ui_static.py -q
+node --test tests/ui_reads.test.cjs tests/ui_commands.test.cjs tests/ui_history.test.cjs tests/ui_focus.test.cjs
+```
+
+The JavaScript checks use Node's built-in runner and a DOM double, not a browser
+automation dependency. Browser acceptance separately covers populated API views,
+mobile/laptop layout, keyboard focus and controlled response loss/reload replay;
+storage-denial and deterministic race faults also have automated coverage.

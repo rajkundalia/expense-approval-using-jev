@@ -29,8 +29,8 @@
       <button id="refresh" type="button">Refresh reads</button>
     </section>
     <div class="layout">
-      <section id="claims" aria-labelledby="claims-title"><h2 id="claims-title">Claims</h2><div id="claims-body" aria-live="polite"></div></section>
-      <section id="current" aria-labelledby="current-title"><h2 id="current-title">Current claim</h2><div id="current-body" aria-live="polite"></div></section>
+      <section id="claims" aria-labelledby="claims-title"><h2 id="claims-title" tabindex="-1">Claims</h2><div id="claims-body" aria-live="polite"></div></section>
+      <section id="current" aria-labelledby="current-title"><h2 id="current-title" tabindex="-1">Current claim</h2><div id="current-body" aria-live="polite"></div></section>
     </div>
     <section id="employee-actions" aria-labelledby="actions-title">
       <h2 id="actions-title">Employee actions</h2>
@@ -66,7 +66,7 @@
     </section>
     <section id="command-status" aria-labelledby="command-title">
       <h2 id="command-title">Retained command and POST result</h2>
-      <div id="retained-command" role="status"></div>
+      <div id="retained-command" role="status" tabindex="-1"></div>
       <button id="resubmit-command" type="button" disabled>Resubmit exact command</button><button id="forget-command" type="button" disabled>Forget unresolved command</button>
       <div id="command-receipt" aria-live="polite"></div>
     </section>
