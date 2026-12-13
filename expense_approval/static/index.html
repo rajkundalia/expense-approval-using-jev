@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jev · Employee expenses</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/api.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header><p class="eyebrow">Jev / Local learning demo</p><h1>Employee expenses</h1>
+    <p>Review your claims and invoice-period allowances. Eligible for processing does not mean paid.</p>
+    <p>This read-only view does not submit or change claims. History and Decision Details are not available in this slice.</p>
+  </header>
+  <nav aria-label="Page sections"><a href="#claims">Claims</a><a href="#current">Current claim</a><a href="#allowances">Allowances</a></nav>
+  <main>
+    <section aria-labelledby="selection-title">
+      <h2 id="selection-title">Choose an employee</h2>
+      <form id="employee-form">
+        <label for="employee">Employee ID</label><input id="employee" name="employee" required autocomplete="off">
+        <button type="submit">Load employee</button>
+      </form>
+      <label for="invoice-date">Allowance invoice date</label><input id="invoice-date" type="date">
+      <p>Choose the invoice date to view its allowance period. Balances are observations, not reservations.</p>
+      <button id="refresh" type="button">Refresh reads</button>
+    </section>
+    <div class="layout">
+      <section id="claims" aria-labelledby="claims-title"><h2 id="claims-title">Claims</h2><div id="claims-body" aria-live="polite"></div></section>
+      <section id="current" aria-labelledby="current-title"><h2 id="current-title">Current claim</h2><div id="current-body" aria-live="polite"></div></section>
+    </div>
+    <section id="allowances" aria-labelledby="allowances-title"><h2 id="allowances-title">Invoice-period allowances</h2><div id="allowances-body" aria-live="polite"></div></section>
+  </main>
+  <footer>Manually entered evidence is unverified. No payment or Benefits Team case processing is provided.</footer>
+</body>
+</html>

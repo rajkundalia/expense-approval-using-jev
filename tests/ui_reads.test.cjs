@@ -1,0 +1,139 @@
+// Node's built-in runner; a small DOM double exercises production read code.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+class Element {
+  constructor(tag) { this.tag = tag; this.children = []; this.listeners = {}; this.attributes = {}; this.value = ''; this.ownText = ''; }
+  set textContent(value) { this.ownText = String(value); this.children = []; }
+  get textContent() { return this.ownText + this.children.map(child => child.textContent).join(' '); }
+  append(...children) { this.children.push(...children); }
+  replaceChildren(...children) { this.ownText = ''; this.children = children; }
+  setAttribute(key, value) { this.attributes[key] = value; }
+  addEventListener(event, listener) { this.listeners[event] = listener; }
+  fire(event) { this.listeners[event]?.({ preventDefault() {} }); }
+  find(tag) { return this.children.flatMap(child => [ ...(child.tag === tag ? [child] : []), ...child.find(tag) ]); }
+}
+function setup() {
+  const elements = new Map();
+  const calls = [];
+  const window = { fetch(url) { return new Promise((resolve, reject) => calls.push({ url, resolve, reject })); } };
+  const document = {
+    getElementById(id) { if (!elements.has(id)) elements.set(id, new Element('div')); return elements.get(id); },
+    createElement(tag) { return new Element(tag); },
+  };
+  const context = vm.createContext({ window, document, console });
+  for (const file of ['api.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../expense_approval/static', file), 'utf8'), context);
+  return { window, calls, el: document.getElementById, employee(value) { document.getElementById('employee').value = value; document.getElementById('employee').fire('input'); document.getElementById('employee-form').fire('submit'); } };
+}
+const flush = () => new Promise(resolve => setImmediate(resolve));
+function respond(call, body, ok = true) { call.resolve({ ok, json: async () => body }); }
+const summary = (id, status = null) => ({ anchor: { claim_id: id, status }, requested_reimbursement: '1000000000000000.01', message: '<img src=x onerror=alert(1)>' });
+const page = (items, offset = 0, next_offset = null) => ({ items, offset, next_offset });
+
+test('employee filtering, loading, pagination and selection clearing use returned next_offset', async () => {
+  const ui = setup();
+  ui.employee('a & b');
+  assert.match(ui.calls[0].url, /employee_id=a%20%26%20b&limit=50&offset=0/);
+  assert.match(ui.el('claims-body').textContent, /Loading/);
+  respond(ui.calls[0], page([summary('claim-a', 'CANCELLED')], 0, 73)); await flush();
+  assert.match(ui.el('claims-body').textContent, /CANCELLED/);
+  assert.match(ui.el('claims-body').textContent, /1000000000000000\.01/);
+  ui.el('claims-body').find('button').at(-1).fire('click');
+  assert.match(ui.calls[1].url, /offset=73/);
+  assert.match(ui.el('current-body').textContent, /Select a claim/);
+  respond(ui.calls[1], page([], 73)); await flush();
+  assert.match(ui.el('claims-body').textContent, /No claims/);
+  ui.el('claims-body').find('button')[0].fire('click');
+  assert.match(ui.calls[2].url, /offset=0/);
+});
+
+test('older successes and errors cannot overwrite employee changes or newer refreshes', async () => {
+  const ui = setup(); ui.employee('old'); ui.employee('new');
+  respond(ui.calls[1], page([summary('new-claim')])); await flush();
+  ui.calls[0].reject(new Error('stale error')); await flush();
+  assert.match(ui.el('claims-body').textContent, /new-claim/);
+  assert.doesNotMatch(ui.el('claims-body').textContent, /stale error/);
+  ui.el('refresh').fire('click'); ui.el('refresh').fire('click');
+  respond(ui.calls[3], page([summary('latest')])); await flush();
+  respond(ui.calls[2], page([summary('obsolete')])); await flush();
+  assert.match(ui.el('claims-body').textContent, /latest/);
+  assert.doesNotMatch(ui.el('claims-body').textContent, /obsolete/);
+  ui.el('employee').value = 'unfinished edit'; ui.el('employee').fire('input');
+  assert.doesNotMatch(ui.el('claims-body').textContent, /latest/);
+  ui.el('refresh').fire('click');
+  assert.equal(ui.el('employee').value, 'unfinished edit');
+});
+
+test('failed reads recover and invoice date changes reject old allowance errors', async () => {
+  const ui = setup(); ui.employee('employee');
+  respond(ui.calls[0], { error: { message: 'Read unavailable' } }, false); await flush();
+  assert.match(ui.el('claims-body').textContent, /Read failed: Read unavailable/);
+  ui.el('invoice-date').value = '2026-01-01'; ui.el('invoice-date').fire('input');
+  const old = ui.calls.at(-1);
+  ui.el('invoice-date').value = '2026-02-01'; ui.el('invoice-date').fire('input');
+  const latest = ui.calls.at(-1);
+  assert.match(latest.url, /invoice_date=2026-02-01/);
+  respond(latest, { employee_id: 'employee', invoice_date: '2026-02-01', currency: 'INR', items: [] }); await flush();
+  old.reject(new Error('old date failed')); await flush();
+  assert.match(ui.el('allowances-body').textContent, /2026-02-01/);
+  assert.doesNotMatch(ui.el('allowances-body').textContent, /old date failed/);
+  assert.equal(ui.el('invoice-date').value, '2026-02-01');
+});
+
+test('current rendering preserves null status, independent counters, question and text safety', () => {
+  const ui = setup(); const panel = ui.el('current-body');
+  ui.window.JevUI.renderCurrent(panel, {
+    ...summary('claim'), anchor: { claim_id: 'claim', status: null, evidence_version: 2, state_version: 3 },
+    evidence: { merchant_name: '<script>evil()</script>', requested_reimbursement: '999999999999.99' },
+    counters: { semantic_responses: { used: 1, limit: 2 }, reliable_item_responses: { used: 0, limit: 1 } },
+    context: { obligation: { action: 'SEMANTIC_RESPONSE', question_text: 'Exact question?', fields: { item: '<b>raw</b>' } } },
+    actions: [{ action: 'SEMANTIC_RESPONSE', available: true, requires_candidate_validation: true }],
+  });
+  assert.match(panel.textContent, /No completed decision recorded/);
+  assert.match(panel.textContent, /999999999999\.99/);
+  assert.match(panel.textContent, /Exact question\?/);
+  assert.match(panel.textContent, /<script>evil\(\)<\/script>/);
+  assert.equal(panel.find('script').length, 0); assert.equal(panel.find('button').length, 0);
+  assert.match(panel.textContent, /1 \/ 2/); assert.match(panel.textContent, /0 \/ 1/);
+});
+
+test('allowances preserve decimal strings and uncapped nulls without arithmetic', () => {
+  const ui = setup(); const panel = ui.el('allowances-body');
+  ui.window.JevUI.renderAllowances(panel, { employee_id: '<b>employee</b>', invoice_date: '2026-12-13', currency: 'INR', items: [
+    { category: 'WELLNESS', period_kind: 'ANNUAL', year: 2026, month: null, cap: '30000.00', consumed: '0.01', remaining: '29999.99' },
+    { category: 'BUSINESS_HOTEL', period_kind: null, cap: null, consumed: null, remaining: null },
+  ] });
+  for (const text of ['30000.00', '0.01', '29999.99', 'Uncapped', 'Not applicable', '<b>employee</b>']) assert.ok(panel.textContent.includes(text));
+  assert.equal(panel.find('b').length, 0);
+});
+
+test('late selected claim response cannot restore a cleared target', async () => {
+  const ui = setup(); ui.employee('employee');
+  respond(ui.calls[0], page([summary('a'), summary('b')])); await flush();
+  ui.el('claims-body').find('button')[0].fire('click');
+  const oldClaim = ui.calls.find(call => call.url === '/api/claims/a');
+  ui.el('employee').value = 'another'; ui.el('employee').fire('input');
+  oldClaim.reject(new Error('old claim failed')); await flush();
+  assert.match(ui.el('current-body').textContent, /Select a claim/);
+  assert.doesNotMatch(ui.el('current-body').textContent, /old claim failed/);
+});
+
+test('switching claims rejects the older success and terminal details stay read-only', async () => {
+  const ui = setup(); ui.employee('employee');
+  respond(ui.calls[0], page([summary('a'), summary('b')])); await flush();
+  ui.el('claims-body').find('button')[0].fire('click');
+  const old = ui.calls.find(call => call.url === '/api/claims/a');
+  respond(ui.calls[1], page([summary('a'), summary('b')])); await flush();
+  ui.el('claims-body').find('button')[1].fire('click');
+  const latest = ui.calls.find(call => call.url === '/api/claims/b');
+  const details = (id, status) => ({ ...summary(id, status), evidence: {}, counters: {}, context: {}, actions: [{ action: 'CANCELLATION', available: false, reason_code: 'STATE_NOT_EDITABLE' }] });
+  respond(latest, details('b', 'PROCESSABLE')); await flush();
+  respond(old, details('a', 'CANCELLED')); await flush();
+  assert.match(ui.el('current-body').textContent, /eligible for processing, not paid/);
+  assert.match(ui.el('current-body').textContent, /CANCELLATION: Unavailable/);
+  assert.doesNotMatch(ui.el('current-body').textContent, /CANCELLED/);
+  assert.equal(ui.el('current-body').find('button').length, 0);
+});

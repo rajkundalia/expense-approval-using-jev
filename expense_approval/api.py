@@ -12,7 +12,8 @@ from typing import Annotated
 from dotenv import dotenv_values
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BeforeValidator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -203,6 +204,13 @@ def create_app(
         )
 
     install_command_routes(app)
+
+    assets = Path(__file__).resolve().parent / "static"
+    app.mount("/static", StaticFiles(directory=assets), name="static")
+
+    @app.get("/", include_in_schema=False)
+    def employee_ui():
+        return FileResponse(assets / "index.html")
 
     @app.get("/api/claims", response_model=ClaimPage)
     def claims(
