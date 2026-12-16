@@ -168,9 +168,13 @@ test('new POST arrival invalidates older reads and never installs its older clai
 
 test('new inability report requires a new explicit resolution assertion', () => {
   const ui = setup(true); const c = claim(); ui.window.JevCommandUI.setClaim(c); ui.el('edit-selected').fire('click');
+  assert.equal(ui.el('reported-issue-resolution').hidden, false);
   ui.el('resolves-inability').checked = true; ui.el('resolves-inability').fire('change');
   ui.window.JevCommandUI.setClaim({ ...c, context: { ...c.context, active_inability_operation_id: 'different-report' } });
-  assert.equal(ui.el('resolves-inability').checked, false); assert.match(ui.el('form-feedback').textContent, /report changed/);
+  assert.equal(ui.el('resolves-inability').checked, false); assert.match(ui.el('form-feedback').textContent, /reported issue changed/);
+  ui.window.JevCommandUI.setClaim({ ...c, context: { ...c.context, active_inability_operation_id: null } });
+  assert.equal(ui.el('reported-issue-resolution').hidden, true);
+  assert.equal(ui.el('resolves-inability').disabled, true);
 });
 
 test('unusable response bodies remain retained and do not crash the result view', async () => {
@@ -322,9 +326,12 @@ test('saved allowance explanations render safely in independent command and prog
     const post = ui.calls[0], request = JSON.parse(post.options.body);
     const message = 'Requested INR 99999999999999.010 exceeds recorded INR -0.01 for BROADBAND (MONTHLY 2026-09). <b>saved</b>';
     const body = bodyFor({ kind: 'initial', body: request });
-    if (progression) body.progression = { stop: 'DECIDED', reason_code: 'FINAL_ALLOWANCE_EXCEEDED', stages: [], recorded_outcome: { outcome: 'POLICY_RESTRICTION', reason_code: 'FINAL_ALLOWANCE_EXCEEDED', allowance_restriction_message: message } };
-    else { body.command_result.outcome = 'POLICY_RESTRICTION'; body.command_result.allowance_restriction_message = message; }
+    const restriction = { outcome: 'POLICY_RESTRICTION', anchor: { status: 'POLICY_RESTRICTION' }, allowance_restriction_message: message };
+    if (progression) body.progression = { stop: 'DECIDED', reason_code: 'FINAL_ALLOWANCE_EXCEEDED', stages: [], recorded_outcome: { ...restriction, reason_code: 'FINAL_ALLOWANCE_EXCEEDED' } };
+    else Object.assign(body.command_result, restriction);
     ui.employee('another'); respond(post, body, 201); await flush();
+    assert.equal(ui.el('receipt-summary').textContent, 'Claim closed · Policy restriction');
+    assert.equal(ui.el('receipt-label').textContent, message);
     assert.ok(ui.el('command-receipt').textContent.includes(message));
     assert.equal(ui.el('command-receipt').find('b').length, 0);
     assert.match(ui.el('current-body').textContent, /Select a claim/);
@@ -359,12 +366,128 @@ test('navigation preserves revision mode, exact command identities and unresolve
 test('friendly receipts never promote admission, replay, incomplete or uncertain results to processing', () => {
   const ui = setup(true); const summarize = ui.window.JevCommandUI.receiptSummary;
   const receipt = (body, label = 'Definitive command result received.') => ({ label, body });
-  assert.match(summarize(receipt({ command_result: { outcome: 'ADMITTED' }, current_claim: { anchor: { status: 'PROCESSABLE' } } })), /no completed decision/);
+  assert.equal(summarize(receipt({ command_result: { outcome: 'ADMITTED' }, current_claim: { anchor: { status: 'PROCESSABLE' } } })), 'Claim submitted');
   assert.match(summarize(receipt({ progression: { recorded_outcome: { outcome: 'PROCESSABLE' } } })), /eligible for processing/);
-  for (const [label, expected] of [['Historical replay received.', /not resumed/], ['Committed incomplete execution.', /incomplete/], ['Persistence uncertain.', /needs attention/]]) {
+  for (const [label, expected] of [['Historical replay received.', /Previous submission found/], ['Committed incomplete execution.', /Submission saved/], ['Persistence uncertain.', /needs attention/]]) {
     assert.match(summarize(receipt({ progression: { recorded_outcome: { outcome: 'PROCESSABLE' } } }, label)), expected);
   }
   for (const outcome of ['POLICY_RESTRICTION', 'INVALID', 'DUPLICATE_CONFLICT', 'STALE', 'NOT_EDITABLE', 'ACTION_NOT_ALLOWED', 'LIMIT_REACHED', 'CANCELLED', 'REFERRED']) {
     assert.doesNotMatch(summarize(receipt({ command_result: { outcome } })), /eligible for processing/);
   }
+  const revisionRejected = receipt({ command_result: { outcome: 'POLICY_RESTRICTION', anchor: { status: 'NEED_INFO' } } });
+  assert.equal(summarize({ ...revisionRejected, kind: 'revision' }), 'Revision rejected · Policy restriction');
+});
+
+test('a clarification receipt shows the question and opens a revision using fresh claim details', async () => {
+  const ui = setup(true);
+  ui.el('claim-form').fire('submit');
+  const post = ui.calls[0];
+  const spec = { kind: 'initial', body: JSON.parse(post.options.body) };
+  const current = claim();
+  respond(post, bodyFor(spec, {
+    current_claim: current,
+    progression: {
+      stop: 'EMPLOYEE_ACTION', stages: [], reason_code: 'J2_UNRELIABLE',
+      recorded_outcome: { outcome: 'APPLIED', reason_code: 'J2_UNRELIABLE', anchor: current.anchor },
+    },
+  }), 201);
+  await flush();
+  assert.equal(ui.el('receipt-summary').textContent, 'More information required');
+  assert.equal(ui.el('receipt-label').textContent, current.context.obligation.question_text);
+  assert.equal(ui.el('receipt-answer').hidden, false);
+  assert.equal(ui.el('receipt-details').hidden, true);
+  assert.match(ui.el('command-receipt').textContent, /HTTP 201/);
+
+  ui.el('receipt-answer').fire('click');
+  assert.equal(ui.el('view-claim-detail').hidden, false);
+  assert.equal(ui.el('panel-actions').hidden, false);
+  const latest = ui.calls.find(call => call.url === '/api/claims/claim');
+  assert.ok(latest);
+  current.anchor.state_version += 1;
+  current.context.obligation.question_text = 'Please explain how you will use the item.';
+  respond(latest, current);
+  await flush();
+  assert.equal(ui.el('view-new-claim').hidden, false);
+  assert.equal(ui.el('revision-action').value, 'SEMANTIC_RESPONSE');
+  const [prompt] = ui.el('revision-action').find('option');
+  assert.equal(prompt.value, '');
+  assert.equal(prompt.disabled, true);
+  assert.equal(prompt.hidden, true);
+  assert.equal(ui.el('revision-question').textContent, current.context.obligation.question_text);
+  assert.match(ui.el('revision-target').textContent, /State version 3/);
+  assert.equal(ui.document.activeElement, ui.el('claim-employee_justification'));
+  assert.equal(ui.calls.filter(call => call.options?.method === 'POST').length, 1);
+});
+
+test('submission cards show a plain-language result and can be dismissed after the request settles', async () => {
+  const ui = setup(true);
+  const invoiceDate = ui.el('claim-invoice_date');
+  invoiceDate.value = invoiceDate.max;
+  ui.el('claim-form').fire('submit');
+  const post = ui.calls[0];
+  const spec = { kind: 'initial', body: JSON.parse(post.options.body) };
+  assert.equal(spec.body.raw_input.invoice_date, invoiceDate.max);
+  assert.match(ui.el('receipt-summary').textContent, /Submitting/);
+  assert.equal(ui.el('receipt-dismiss').hidden, true);
+
+  const conflict = bodyFor(spec);
+  conflict.command_result.outcome = 'DUPLICATE_CONFLICT';
+  conflict.command_result.reason_code = 'IDENTITY_ALREADY_OWNED';
+  respond(post, conflict, 409);
+  await flush();
+  assert.equal(ui.el('receipt-summary').textContent, 'Invoice line already claimed');
+  assert.match(ui.el('receipt-label').textContent, /did not create a new claim/);
+  assert.equal(ui.el('receipt-details').hidden, true);
+  ui.el('claim-invoice_number').value = 'INV-123';
+  ui.el('claim-reimbursement_category').value = 'WELLNESS';
+  ui.el('clear-evidence').fire('click');
+  assert.equal(ui.el('claim-invoice_number').value, '');
+  assert.equal(ui.el('claim-invoice_date').value, '');
+  assert.equal(ui.el('claim-reimbursement_category').value, '');
+  assert.equal(ui.document.activeElement, ui.el('claim-employee_id'));
+  assert.equal(ui.calls.length, 1);
+  assert.equal(ui.el('receipt-summary').textContent, 'Invoice line already claimed');
+  ui.el('receipt-toggle').fire('click');
+  assert.equal(ui.el('receipt-details').hidden, false);
+  assert.match(ui.el('command-receipt').textContent, /HTTP 409/);
+
+  ui.el('receipt-dismiss').fire('click');
+  assert.equal(ui.el('command-status').hidden, true);
+  ui.el('nav-new-claim').fire('click');
+  assert.equal(ui.el('command-status').hidden, true);
+  ui.el('claim-form').fire('submit');
+  assert.equal(ui.el('command-status').hidden, false);
+  assert.match(ui.el('receipt-summary').textContent, /Submitting/);
+  assert.equal(ui.el('receipt-toggle').hidden, true);
+});
+
+test('revision invoice dates retain the original month-end window and reject typed dates outside it', () => {
+  const ui = setup(true);
+  const input = ui.el('claim-invoice_date');
+  const initialWindow = [input.min, input.max];
+  assert.match(initialWindow[0], /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(initialWindow[0] < initialWindow[1]);
+
+  const selected = { ...claim(), original_submission_date: '2024-05-31' };
+  selected.evidence.invoice_date = '2024-02-29';
+  ui.window.JevCommandUI.setClaim(selected);
+  ui.el('edit-selected').fire('click');
+  assert.equal(input.min, '2024-02-29');
+  assert.equal(input.max, '2024-05-31');
+  assert.equal(input.value, '2024-02-29');
+  assert.equal(ui.el('invoice-date-range').hidden, false);
+
+  ui.el('revision-action').value = 'ORDINARY_CORRECTION';
+  input.value = '2024-02-28';
+  input.validity = { rangeUnderflow: true };
+  let reported = false;
+  input.reportValidity = () => { reported = true; };
+  ui.el('claim-form').fire('submit');
+  assert.equal(reported, true);
+  assert.equal(ui.calls.length, 0);
+
+  ui.window.JevCommandUI.setClaim({ ...claim('another'), original_submission_date: '2025-01-01' });
+  assert.deepEqual([input.min, input.max], ['2024-02-29', '2024-05-31']);
+  ui.el('new-claim').fire('click');
+  assert.deepEqual([input.min, input.max], initialWindow);
 });

@@ -17,9 +17,9 @@ test('selection and pagination move focus to stable headings without stale reads
   assert.equal(ui.document.activeElement, ui.el('claims-title'));
 });
 
-test('disabling a focused submission control moves focus to the stable retained notice', async () => {
+test('disabling a focused submission control moves focus to the submission card', async () => {
   const ui = setup(true); ui.el('submit-evidence').focus(); ui.el('claim-form').fire('submit');
-  assert.equal(ui.document.activeElement, ui.el('retained-command'));
+  assert.equal(ui.document.activeElement, ui.el('command-status'));
   const post = ui.calls[0]; const spec = { kind: 'initial', body: JSON.parse(post.options.body) };
   // A response must not take focus back after the employee moves elsewhere.
   ui.el('employee').focus(); respond(post, bodyFor(spec), 201); await flush();
@@ -27,18 +27,19 @@ test('disabling a focused submission control moves focus to the stable retained 
   ui.el('submit-evidence').focus(); ui.el('claim-form').fire('submit');
   ui.calls[1].reject(new Error('ambiguous')); await flush();
   ui.el('resubmit-command').focus(); ui.el('resubmit-command').fire('click');
-  assert.equal(ui.document.activeElement, ui.el('retained-command'));
+  assert.equal(ui.document.activeElement, ui.el('command-status'));
   respond(ui.calls[2], bodyFor({ kind: 'initial', body: JSON.parse(ui.calls[2].options.body) }, { replayed: true }), 201); await flush();
-  assert.equal(ui.document.activeElement, ui.el('retained-command'));
+  assert.equal(ui.document.activeElement, ui.el('command-status'));
+  assert.equal(ui.el('command-status').hidden, false);
 });
 
 test('storage denial and explicit forgetting retain useful focus without sending a request', async () => {
   const storage = memoryStorage(); const ui = setup(true, storage); storage.failSet = true;
   ui.el('submit-evidence').focus(); ui.el('claim-form').fire('submit'); await flush();
-  assert.equal(ui.calls.length, 0); assert.equal(ui.document.activeElement, ui.el('retained-command'));
+  assert.equal(ui.calls.length, 0); assert.equal(ui.document.activeElement, ui.el('command-status'));
   assert.match(ui.el('retained-command').textContent, /storage write failed/);
   ui.el('forget-command').focus(); ui.el('forget-command').fire('click');
-  assert.equal(ui.document.activeElement, ui.el('retained-command'));
+  assert.equal(ui.document.activeElement, ui.el('command-status'));
   assert.equal(ui.el('submit-evidence').disabled, false);
 });
 

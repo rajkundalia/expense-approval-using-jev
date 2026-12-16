@@ -165,6 +165,8 @@ test('current restriction message preserves attempted amounts independently of a
   });
   const text = ui.el('current-body').textContent;
   assert.ok(text.includes(message)); assert.ok(text.includes('1000.00')); assert.ok(text.includes('WELLNESS'));
+  assert.match(text, /Closed · Policy restriction/);
+  assert.match(ui.el('action-context').textContent, /This claim is closed, so it can’t be changed or cancelled/);
 });
 
 

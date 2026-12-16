@@ -61,7 +61,7 @@
           <div><label for="claim-employee_id">Claim employee ID</label><input id="claim-employee_id" type="text"></div>
           <div><label for="claim-merchant_name">Merchant</label><input id="claim-merchant_name" type="text"></div>
           <div><label for="claim-invoice_number">Invoice number</label><input id="claim-invoice_number" type="text"></div>
-          <div><label for="claim-invoice_date">Invoice date</label><input id="claim-invoice_date" type="text" placeholder="YYYY-MM-DD"></div>
+          <div><label for="claim-invoice_date">Invoice date</label><input id="claim-invoice_date" type="date" aria-describedby="invoice-date-range"><p class="field-hint" id="invoice-date-range" hidden></p></div>
         </div></fieldset><fieldset class="item-fields"><legend>Item &amp; amount</legend><div class="form-grid">
           <div><label for="claim-invoice_item_name">Item name</label><input id="claim-invoice_item_name" type="text"></div>
           <div><label for="claim-invoice_line_number">Invoice line <span>· Optional, defaults to 1</span></label><input id="claim-invoice_line_number" type="text" inputmode="numeric"></div>
@@ -71,10 +71,14 @@
           <div><label for="claim-reimbursement_category">Category</label><select id="claim-reimbursement_category"><option value="">Choose category</option><option value="WELLNESS">Wellness</option><option value="SMARTPHONE">Smartphone</option><option value="BROADBAND">Broadband</option><option value="MOBILE_BILL">Mobile bill</option><option value="BUSINESS_HOTEL">Business hotel</option><option value="BUSINESS_TRANSPORT">Business transport</option></select></div>
         </div>
         </fieldset><fieldset><legend>Purpose</legend><label for="claim-employee_justification">How will you use this item?</label><textarea id="claim-employee_justification" rows="4"></textarea></fieldset>
-        <div id="revision-controls" hidden><label for="revision-action">Explicit revision action (revisions only)</label><select id="revision-action"><option value="">Choose an explicit revision action</option></select>
-        <p>Ordinary correction and counted responses are separate actions. Review the current question and counters before choosing.</p>
-        <label><input id="resolves-inability" type="checkbox" disabled> Explicitly assert resolution of the selected claim's active inability report</label>
-        </div><div class="submit-row"><button class="primary" id="submit-evidence" type="submit">Submit claim →</button><span>Your draft stays while you navigate.</span></div>
+        <div id="revision-controls" hidden><label for="revision-action">What are you updating?</label><select id="revision-action"><option value="" disabled selected hidden>Choose an update</option></select>
+        <p class="notice" id="revision-question" hidden></p>
+        <p id="revision-response-hint" role="status" hidden>If accepted, this answer uses one of your allowed responses.</p>
+        <div id="reported-issue-resolution" hidden>
+          <label><input id="resolves-inability" type="checkbox" aria-describedby="reported-issue-hint" disabled> This update fixes the issue I reported</label>
+          <p id="reported-issue-hint">Check this if you can now identify the invoice item and its exact cost.</p>
+        </div>
+        </div><div class="submit-row"><button id="clear-evidence" type="button">Clear form</button><button class="primary" id="submit-evidence" type="submit">Submit claim →</button></div>
       </form>
 <p id="form-feedback" role="status" tabindex="-1"></p></section><aside class="form-aside">
   <h2>Before you submit</h2><p>Enter the claim employee separately. Use one invoice line and its actual cost. Your requested amount cannot exceed the item cost.</p>
@@ -115,8 +119,27 @@
 <section id="view-allowances" aria-label="Allowances" hidden><div id="allowances-body" aria-live="polite"></div></section>
 <section id="view-decision-explorer" aria-label="Decision Explorer" hidden><div id="decision-details-body" aria-live="polite"></div><button id="explorer-claims" class="text-button" type="button">Go to My claims →</button></section>
 <div class="date-context" id="allowance-date-control"><label for="invoice-date">Allowance invoice date</label><input id="invoice-date" type="date"></div>
-<footer class="workspace-footer"><span>JEV Expenses</span><details><summary>About these records</summary><p>Entered invoice evidence is unverified. This application makes no payments and provides no Benefits Team case processing. Allowance balances do not reserve funds. Separate views may reflect separate saved snapshots.</p></details></footer>
+<section id="command-status" class="surface submission-card" aria-label="Submission status" tabindex="-1" hidden>
+  <div class="command-summary">
+    <div role="status">
+      <h2 id="receipt-summary"></h2>
+      <p id="receipt-label"></p>
+    </div>
+    <div class="command-summary-actions">
+      <button class="primary" id="receipt-answer" type="button" hidden>Answer clarification</button>
+      <button id="receipt-toggle" class="text-button" type="button" aria-expanded="false" aria-controls="receipt-details" hidden>Developer details</button>
+      <button id="receipt-dismiss" type="button" hidden>Dismiss</button>
+    </div>
+  </div>
+  <ul id="receipt-issues" hidden></ul>
+  <div id="retained-command" hidden></div>
+  <div id="command-recovery" hidden>
+    <button id="resubmit-command" type="button" disabled>Resubmit exact command</button>
+    <button id="forget-command" type="button" disabled>Forget unresolved command</button>
+  </div>
+  <div id="receipt-details" hidden><div id="command-receipt"></div></div>
+</section>
+<footer class="workspace-footer">JEV Expenses</footer>
 </main>
 </div>
-<section id="command-status" class="command-dock" aria-label="Submission status" hidden><div class="command-summary"><div><p class="eyebrow">Submission status</p><h2 id="receipt-summary">No submission result recorded</h2><p id="receipt-label">The current claim is shown separately.</p></div><button id="receipt-toggle" type="button" aria-expanded="false" aria-controls="receipt-details">View submission details</button></div><div id="retained-command" role="status" tabindex="-1"></div><div id="command-recovery" hidden><button id="resubmit-command" type="button" disabled>Resubmit exact command</button><button id="forget-command" type="button" disabled>Forget unresolved command</button></div><div id="receipt-details" hidden><h3 id="command-title">Retained command and POST result</h3><div id="command-receipt" aria-live="polite"></div></div></section>
 </body></html>

@@ -4,22 +4,53 @@ window.JevCommandUI = (() => {
   const revisionActions = ["ORDINARY_CORRECTION", "UNCERTAIN_ITEM_RESPONSE", "RELIABLE_ITEM_RESPONSE", "CATEGORY_RESPONSE", "SEMANTIC_RESPONSE"];
   const revisionLabels = { ORDINARY_CORRECTION: "Correct claim details", UNCERTAIN_ITEM_RESPONSE: "Clarify which item you purchased", RELIABLE_ITEM_RESPONSE: "Respond about the item", CATEGORY_RESPONSE: "Respond about the category", SEMANTIC_RESPONSE: "Answer the purpose question" };
   const byId = id => document.getElementById(id);
+  const businessDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" });
+  const rangeDate = new Intl.DateTimeFormat("en-IN", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
   let claim = null, mode = "initial", draftAnchor = null, resolutionBinding = null, manager, refreshReads;
+  let draftSubmissionDate = null;
+  let dismissedReceiptToken = null;
+  let receiptResponse = null;
   function text(tag, value) { const element = document.createElement(tag); if (value !== undefined) element.textContent = String(value); return element; }
   function notice(value) { byId("form-feedback").textContent = value; }
   function allowed(action) { return claim?.actions.some(item => item.action === action && item.available); }
   function draftMatches() {
     return claim && draftAnchor && ["claim_id", "revision_id", "evidence_version", "status", "state_version"].every(field => claim.anchor[field] === draftAnchor[field]);
   }
+  function updateInvoiceDateRange() {
+    const input = byId("claim-invoice_date");
+    const hint = byId("invoice-date-range");
+    let latest = draftSubmissionDate;
+    if (mode === "initial") {
+      const today = Object.fromEntries(businessDate.formatToParts().map(({ type, value }) => [type, value]));
+      latest = `${today.year}-${today.month}-${today.day}`;
+    }
+    input.max = latest ?? "";
+    hint.hidden = !latest;
+    if (!latest) {
+      input.min = "";
+      hint.textContent = "";
+      return;
+    }
+    const [year, month, day] = latest.split("-").map(Number);
+    // Day zero gives the last day of the month three months before the reference date.
+    const earliest = new Date(Date.UTC(year, month - 3, 0));
+    earliest.setUTCDate(Math.min(day, earliest.getUTCDate()));
+    input.min = earliest.toISOString().slice(0, 10);
+    hint.textContent = `Choose a date from ${rangeDate.format(earliest)} to ${rangeDate.format(new Date(`${latest}T00:00:00Z`))}.`;
+  }
   function updateControls() {
     const state = manager.snapshot();
     const blocked = state.blocked || state.inFlight;
-    byId("submit-evidence").disabled = blocked || (mode === "revision" && (!draftMatches() || !allowed(byId("revision-action").value)));
+    const currentDraft = mode === "revision" && draftMatches();
+    const canResolveIssue = Boolean(currentDraft && claim.context.active_inability_operation_id);
+    const action = byId("revision-action").value;
+    byId("submit-evidence").disabled = blocked || (mode === "revision" && (!currentDraft || !allowed(action)));
     byId("report-inability").disabled = blocked || !allowed("COMPONENT_INABILITY");
     byId("cancel-claim").disabled = blocked || !allowed("CANCELLATION");
     byId("retry-claim").disabled = blocked || !allowed("TECHNICAL_RETRY") || !claim?.technical_retry?.admission_operation_id;
     byId("edit-selected").disabled = !claim || claim.evidence_support !== "SUPPORTED" || !revisionActions.some(allowed);
-    byId("resolves-inability").disabled = mode !== "revision" || !draftMatches() || !claim?.context.active_inability_operation_id;
+    byId("reported-issue-resolution").hidden = !canResolveIssue;
+    byId("resolves-inability").disabled = !canResolveIssue;
     byId("resubmit-command").disabled = !state.slot || state.inFlight;
     byId("resubmit-command").textContent = state.slot?.phase === "settled" ? "Retry local retirement" : "Resubmit exact command";
     byId("forget-command").disabled = state.inFlight || (!state.blocked);
@@ -30,13 +61,23 @@ window.JevCommandUI = (() => {
     byId("revision-target").textContent = draftAnchor
       ? `Bound claim ${draftAnchor.claim_id} · Evidence version ${draftAnchor.evidence_version} · State version ${draftAnchor.state_version}`
       : "";
+    const obligation = currentDraft ? claim.context.obligation : null;
+    const question = obligation?.action === action ? obligation?.question_text : null;
+    byId("revision-question").textContent = question ?? "";
+    byId("revision-question").hidden = !question;
+    byId("revision-response-hint").hidden = !currentDraft || action === "ORDINARY_CORRECTION" || !revisionActions.includes(action);
+    updateInvoiceDateRange();
   }
   function setClaim(value) {
     if (!value || claim?.anchor.claim_id !== value.anchor.claim_id) byId("action-feedback").textContent = "";
     claim = value;
     if (!claim) { updateControls(); return; }
     const selected = byId("revision-action").value;
-    const options = [text("option", "Choose an explicit revision action")]; options[0].value = "";
+    const prompt = text("option", "Choose an update");
+    prompt.value = "";
+    prompt.disabled = true;
+    prompt.hidden = true;
+    const options = [prompt];
     for (const action of revisionActions) {
       if (!allowed(action) && selected !== action) continue;
       const option = text("option", allowed(action) ? revisionLabels[action] : `${revisionLabels[action]} (currently unavailable)`); option.value = action; option.disabled = !allowed(action); options.push(option);
@@ -45,61 +86,147 @@ window.JevCommandUI = (() => {
     byId("revision-action").value = selected;
     if (draftAnchor?.claim_id === claim.anchor.claim_id && byId("resolves-inability").checked && resolutionBinding !== claim.context.active_inability_operation_id) {
       byId("resolves-inability").checked = false; resolutionBinding = null;
-      notice("The active inability report changed. Review it before making a new resolution assertion.");
+      notice("The reported issue changed. Review it before marking it fixed.");
     }
     updateControls();
   }
   function renderState(state) {
     const active = document.activeElement;
     const activeCommandControl = ["submit-evidence", "report-inability", "cancel-claim", "retry-claim", "resubmit-command", "forget-command"].includes(active?.id);
-    byId("command-status").hidden = !state.blocked && !state.receipt;
-    byId("command-status").setAttribute("data-blocked", String(state.blocked));
-    byId("command-recovery").hidden = !state.blocked;
-    byId("retained-command").hidden = !state.blocked;
-    const panel = byId("retained-command"); panel.replaceChildren();
-    if (state.slot) {
+    const card = byId("command-status");
+    const receipt = !state.inFlight && state.receipt && state.receipt.token !== dismissedReceiptToken
+      && (!state.slot || state.slot.token === state.receipt.token) ? state.receipt : null;
+    const trackingCleared = !state.blocked && !receipt && active?.id === "forget-command";
+    card.hidden = !state.blocked && !receipt && !trackingCleared;
+    card.setAttribute("data-tone", (state.blocked && !state.inFlight) || receipt?.status >= 400 ? "attention" : "normal");
+    byId("command-recovery").hidden = !state.blocked || state.inFlight;
+    const panel = byId("retained-command");
+    panel.hidden = !state.blocked || state.inFlight;
+    panel.replaceChildren();
+    if (state.slot && !state.inFlight) {
       const saved = text("details", undefined);
       saved.append(text("summary", "Saved request details"), text("p", `${state.slot.kind} · ${state.slot.endpoint} · ${state.slot.phase}`), text("p", state.slot.label));
       saved.append(text("p", `Operation: ${state.slot.operationId}. Navigation and input edits never replace this request.`));
       panel.append(saved);
-    } else panel.append(text("p", "No unresolved command retained."));
+    }
     if (state.storageError) panel.append(text("p", state.storageError));
-    if (state.receipt) renderReceipt(state.receipt);
+    byId("receipt-toggle").hidden = !receipt;
+    byId("receipt-dismiss").hidden = state.blocked || (!receipt && !trackingCleared);
+    receiptResponse = null;
+    if (receipt) renderReceipt(receipt);
+    else setReceiptDetails(false);
+    byId("receipt-answer").hidden = state.blocked || !receiptResponse;
+    if (state.blocked || !receipt) byId("receipt-issues").hidden = true;
     if (state.blocked) {
-      byId("receipt-summary").textContent = state.inFlight ? "Submitting your request" : "Submission needs attention · new submissions paused";
-      byId("receipt-label").textContent = state.slot?.uncertain && state.slot.phase === "uncertain" && !state.inFlight
-        ? "We couldn’t confirm whether the request was saved. Retry only the original request." : state.slot?.label || state.storageError;
+      byId("receipt-summary").textContent = state.inFlight ? "Submitting your request…" : "Submission needs attention";
+      byId("receipt-label").textContent = state.inFlight
+        ? "Waiting for a response."
+        : state.slot?.phase === "uncertain"
+          ? "We couldn’t confirm whether the request was saved. Resubmit the original request before starting another."
+          : "New submissions are paused until you resolve the saved request or the browser storage issue.";
+    } else if (trackingCleared) {
+      byId("receipt-summary").textContent = "Local request tracking cleared";
+      byId("receipt-label").textContent = "";
     }
     updateControls();
-    if (activeCommandControl && active.disabled) {
-      byId("command-status").hidden = false;
-      byId("retained-command").hidden = false;
-      byId("retained-command").focus();
+    if (!card.hidden && activeCommandControl && (active.disabled || trackingCleared)) card.focus();
+  }
+  function setReceiptDetails(open) {
+    byId("receipt-details").hidden = !open;
+    byId("receipt-toggle").setAttribute("aria-expanded", String(open));
+    byId("receipt-toggle").textContent = open ? "Hide developer details" : "Developer details";
+  }
+  function dismissReceipt(restoreFocus = false) {
+    const state = manager.snapshot();
+    if (state.blocked || byId("command-status").hidden) return;
+    dismissedReceiptToken = state.receipt?.token ?? null;
+    if (restoreFocus) {
+      const heading = byId("view-claim-detail").hidden ? "workspace-title" : "current-title";
+      byId(heading).focus({ preventScroll: true });
     }
+    renderState(state);
   }
   function receiptSummary(receipt) {
     const body = receipt.body || {}, progression = body.progression;
-    if (receipt.label.startsWith("Historical replay")) return "Historical result returned - execution was not resumed";
-    if (receipt.label.startsWith("Committed incomplete")) return "Evidence recorded - execution incomplete";
+    if (receipt.label.startsWith("Historical replay")) return "Previous submission found";
+    if (receipt.label.startsWith("Committed incomplete")) return "Submission saved";
+    if (receipt.label.startsWith("Request rejected")) return "The request was rejected";
     const definitive = receipt.label.startsWith("Definitive command result") || receipt.label.startsWith("Definitive rejection");
-    if (!definitive) return "Submission needs attention - inspect the recorded result";
-    const outcome = progression?.recorded_outcome?.outcome || body.command_result?.outcome;
-    const labels = { PROCESSABLE: "Claim eligible for processing - no payment made", POLICY_RESTRICTION: "Policy restriction recorded", NEED_INFO: "More information required", HUMAN_REVIEW: "Review required", CANCELLED: "Cancellation recorded", REFERRED: "Inability report recorded", ALREADY_REFERRED: "Inability report already recorded", INVALID: "Submitted evidence needs correction", DUPLICATE_CONFLICT: "Invoice-line conflict", STALE: "Claim changed - command not applied", NOT_EDITABLE: "Claim is not editable", ACTION_NOT_ALLOWED: "Action is not available", LIMIT_REACHED: "Response limit reached" };
-    if (outcome === "ADMITTED") return "Evidence accepted - no completed decision in this receipt";
-    return labels[outcome] || "Command result received - inspect the recorded outcome";
+    if (!definitive) return "Submission needs attention";
+    if (progression?.stop === "TECHNICAL_FAILURE") return "A claim check could not finish";
+    const record = progression?.recorded_outcome;
+    // Applied evaluations report the operation result separately from the claim status they recorded.
+    const outcome = record?.outcome === "APPLIED"
+      ? record.anchor?.status
+      : record?.outcome ?? body.command_result?.outcome;
+    if (outcome === "POLICY_RESTRICTION") {
+      const anchor = record?.anchor ?? body.command_result?.anchor;
+      if (anchor?.status === "POLICY_RESTRICTION") return "Claim closed · Policy restriction";
+      if (!record && receipt.kind === "revision") return "Revision rejected · Policy restriction";
+      return "Policy restriction recorded";
+    }
+    const labels = { PROCESSABLE: "Claim is eligible for processing.", NEED_INFO: "More information required", HUMAN_REVIEW: "Review required", CANCELLED: "Cancellation recorded", REFERRED: "Inability report recorded", ALREADY_REFERRED: "Inability report already recorded", INVALID: "Submitted evidence needs correction", DUPLICATE_CONFLICT: "Invoice line already claimed", STALE: "Claim changed - command not applied", NOT_EDITABLE: "Claim is not editable", ACTION_NOT_ALLOWED: "Action is not available", LIMIT_REACHED: "Response limit reached" };
+    if (Object.hasOwn(labels, outcome)) return labels[outcome];
+    if (body.command_result?.outcome === "ADMITTED") {
+      return receipt.kind === "revision" ? "Revision submitted" : "Claim submitted";
+    }
+    return receipt.status >= 400 ? "The request was rejected" : "Response received";
   }
   function renderReceipt(receipt) {
-    byId("receipt-summary").textContent = receiptSummary(receipt);
-    byId("receipt-label").textContent = `${receipt.kind} · HTTP ${receipt.status} · Submission receipt; current views are separate.`;
-    const panel = byId("command-receipt"); panel.replaceChildren();
-    panel.append(text("h3", "Last POST result"), text("p", `${receipt.kind} · ${receipt.endpoint} · HTTP ${receipt.status}`), text("p", receipt.label));
+    const summary = receiptSummary(receipt);
     const body = receipt.body && typeof receipt.body === "object" ? receipt.body : {};
+    const issues = Array.isArray(body.command_result?.validation_issues) ? body.command_result.validation_issues : [];
+    const resultAnchor = body.progression?.recorded_outcome?.anchor ?? body.command_result?.anchor;
+    const currentAnchor = body.current_claim?.anchor;
+    const matchingClaim = resultAnchor && currentAnchor
+      && ["claim_id", "state_version", "evidence_version", "status"].every(field => resultAnchor[field] === currentAnchor[field])
+      ? body.current_claim : null;
+    const claimMessage = matchingClaim?.message;
+    const restrictionMessage = body.progression?.recorded_outcome?.allowance_restriction_message
+      ?? body.command_result?.allowance_restriction_message ?? claimMessage;
+    const obligation = matchingClaim?.context?.obligation;
+    const employeeId = matchingClaim?.evidence?.employee_id?.trim();
+    if (summary === "More information required" && employeeId && currentAnchor.claim_id
+      && revisionActions.includes(obligation?.action) && matchingClaim.actions?.some(item => item.action === obligation.action && item.available)) {
+      receiptResponse = { claim_id: currentAnchor.claim_id, employee_id: employeeId, action: obligation.action };
+    }
+    byId("receipt-summary").textContent = summary;
+    byId("receipt-label").textContent = {
+      "Claim is eligible for processing.": "This will be sent for payment.",
+      "Claim submitted": "Your claim was saved. No final decision was returned. Check My claims for the latest status.",
+      "Revision submitted": "Your revision was saved. No final decision was returned. Check My claims for the latest status.",
+      "Submission saved": "The checks did not finish. Check My claims for the latest status.",
+      "Previous submission found": "This response shows the earlier result. Check My claims for the latest status.",
+      "A claim check could not finish": "Open the claim in My claims to see whether you can retry the check.",
+      "The request was rejected": "Review your entries and try again.",
+      "Response received": "Check My claims for the latest status and any next steps.",
+      "Invoice line already claimed": receipt.kind === "revision"
+        ? "Another claim uses this invoice line. This revision was rejected."
+        : "Another claim uses this invoice line. This submission did not create a new claim.",
+      "Submitted evidence needs correction": "Correct the issues below and submit again.",
+      "Claim closed · Policy restriction": restrictionMessage ?? "Open the claim in My claims to see why it was closed.",
+      "Revision rejected · Policy restriction": restrictionMessage ?? "The last accepted claim details are still saved.",
+      "Policy restriction recorded": restrictionMessage ?? "Open the claim in My claims for details.",
+      "More information required": obligation?.question_text || (receiptResponse
+        ? "Open the revision form to provide the requested information."
+        : claimMessage ?? "Open the claim in My claims to see what information is needed."),
+      "Review required": claimMessage ?? "Open the claim in My claims for details.",
+    }[summary] ?? "";
+    const issueList = byId("receipt-issues");
+    const showIssues = summary === "Submitted evidence needs correction" && issues.length > 0;
+    issueList.hidden = !showIssues;
+    issueList.replaceChildren(...(showIssues ? issues.map(issue => text("li", issue.message)) : []));
+    if (summary === "Submitted evidence needs correction" && !showIssues) {
+      byId("receipt-label").textContent = "Review the entered evidence and try again.";
+    }
+    const panel = byId("command-receipt"); panel.replaceChildren();
+    panel.append(text("h3", "Request"), text("p", `${receipt.kind} · ${receipt.endpoint} · HTTP ${receipt.status}`));
+    if (!receipt.label.startsWith("Definitive") || body.progression?.diagnostic_configuration_issue) panel.append(text("p", receipt.label));
     if (body.error) panel.append(text("p", `${body.error.code}: ${body.error.message}`));
     if (body.command_result) {
       const result = body.command_result;
-      panel.append(text("p", `Command result (admission/action${body.replayed ? "; historical replay" : ""}): ${result.outcome} · ${result.reason_code}`));
+      panel.append(text("p", `Result: ${result.outcome} · ${result.reason_code}`));
       if (result.allowance_restriction_message) panel.append(text("p", result.allowance_restriction_message));
-      const issues = Array.isArray(result.validation_issues) ? result.validation_issues : [];
       if (issues.length) panel.append(text("h4", "Submitted evidence issues"));
       for (const issue of issues) {
         const location = Array.isArray(issue?.location) ? JSON.stringify(issue.location) : "unavailable";
@@ -107,15 +234,14 @@ window.JevCommandUI = (() => {
       }
     }
     if (body.progression) {
-      panel.append(text("p", `Progression: ${body.progression.stop} · ${body.progression.reason_code}`));
-      for (const stage of Array.isArray(body.progression.stages) ? body.progression.stages : []) panel.append(text("p", `${stage?.question_kind}: ${stage?.completion}; application ${stage?.application_outcome || "not recorded"}`));
-      if (body.progression.recorded_outcome) panel.append(text("p", `Recorded progression outcome: ${body.progression.recorded_outcome.outcome} · ${body.progression.recorded_outcome.reason_code}`));
+      panel.append(text("h3", "Evaluation"), text("p", `${body.progression.stop} · ${body.progression.reason_code}`));
+      for (const stage of Array.isArray(body.progression.stages) ? body.progression.stages : []) panel.append(text("p", [stage?.question_kind, stage?.completion, stage?.application_outcome].filter(Boolean).join(" · ")));
       if (body.progression.recorded_outcome?.allowance_restriction_message) panel.append(text("p", body.progression.recorded_outcome.allowance_restriction_message));
       if (body.progression.diagnostic_configuration_issue) panel.append(text("p", body.progression.diagnostic_configuration_issue.message));
     }
     // This snapshot belongs to the POST receipt, never to the selected current view.
     if (body.current_claim?.anchor) {
-      panel.append(text("p", `Claim snapshot returned with POST (${body.current_claim.anchor.claim_id}): ${body.current_claim.anchor.status ?? "No completed decision recorded"}. Current views are refreshed separately.`));
+      panel.append(text("h3", "Claim at submission"), text("p", `${body.current_claim.anchor.status ?? "No completed decision recorded"} · ${body.current_claim.anchor.claim_id}`));
       panel.append(text("p", body.current_claim.message));
       if (body.current_claim.benefits_team_guidance) panel.append(text("p", body.current_claim.benefits_team_guidance));
     }
@@ -134,11 +260,41 @@ window.JevCommandUI = (() => {
     try {
       if (manager.snapshot().blocked || manager.snapshot().inFlight) throw new Error("A retained command must be resolved or explicitly forgotten first.");
       if (kind === "revision" && !draftMatches()) throw new Error("The claim changed or its current anchor is unavailable. Entered evidence is preserved. Explicitly review and reload current evidence before submitting this revision.");
-      if (kind === "revision" && byId("resolves-inability").checked && resolutionBinding !== claim.context.active_inability_operation_id) throw new Error("Review the current inability report before asserting resolution.");
+      if (kind === "revision" && byId("resolves-inability").checked && resolutionBinding !== claim.context.active_inability_operation_id) throw new Error("Review the reported issue before marking it fixed.");
+      if (fromForm) {
+        updateInvoiceDateRange();
+        const invoiceDate = byId("claim-invoice_date");
+        if (invoiceDate.validity?.rangeUnderflow || invoiceDate.validity?.rangeOverflow) {
+          invoiceDate.reportValidity();
+          return;
+        }
+      }
       const spec = window.JevCommands.build(kind, { claim: kind === "revision" ? { ...claim, anchor: draftAnchor } : claim, raw: rawEvidence(), action: byId("revision-action").value, resolves: byId("resolves-inability").checked, inability: byId("inability-kind").value, reason: byId("cancellation-reason").value });
-      if (fromForm) notice("The request is frozen before submission. Input changes affect only a later command.");
       await manager.submit(spec);
     } catch (error) { feedback.textContent = error.message; }
+  }
+  function openRevision(action = "") {
+    if (!claim || byId("edit-selected").disabled || (action && !allowed(action))) return;
+    const sameResponse = action && mode === "revision" && draftMatches() && byId("revision-action").value === action;
+    if (!sameResponse) {
+      if ((!action || Object.values(rawEvidence()).some(Boolean))
+        && !window.confirm("Replace the form's entered evidence with the selected claim's current evidence? Any unsaved form edits will be replaced.")) return;
+      for (const field of fields) byId(`claim-${field}`).value = claim.evidence[field] ?? "";
+      mode = "revision"; draftAnchor = { ...claim.anchor }; resolutionBinding = null;
+      draftSubmissionDate = claim.original_submission_date;
+      byId("revision-action").value = action;
+      byId("resolves-inability").checked = false;
+      notice("");
+      updateControls();
+    }
+    window.JevUI?.showView("new-claim");
+    const responseField = {
+      UNCERTAIN_ITEM_RESPONSE: "invoice_item_name",
+      RELIABLE_ITEM_RESPONSE: "invoice_item_name",
+      CATEGORY_RESPONSE: "reimbursement_category",
+      SEMANTIC_RESPONSE: "employee_justification",
+    }[action];
+    if (responseField) byId(`claim-${responseField}`).focus();
   }
   function start(refresh) {
     refreshReads = refresh;
@@ -146,16 +302,20 @@ window.JevCommandUI = (() => {
     const storage = { getItem(key) { return window.sessionStorage.getItem(key); }, setItem(key, value) { window.sessionStorage.setItem(key, value); }, removeItem(key) { window.sessionStorage.removeItem(key); } };
     manager = window.JevCommands.createManager({ storage, fetcher: (...args) => window.fetch(...args), uuid: () => window.crypto.randomUUID(), changed: renderState, received: () => refreshReads() });
     byId("claim-form").addEventListener("submit", event => { event.preventDefault(); submit(mode); });
+    byId("claim-invoice_date").addEventListener("focus", updateInvoiceDateRange);
+    byId("clear-evidence").addEventListener("click", () => {
+      for (const field of fields) byId(`claim-${field}`).value = "";
+      byId("revision-action").value = "";
+      byId("resolves-inability").checked = false;
+      resolutionBinding = null;
+      notice("");
+      updateControls();
+      byId("claim-employee_id").focus();
+    });
     byId("new-claim").addEventListener("click", () => {
-      mode = "initial"; draftAnchor = null; resolutionBinding = null; byId("resolves-inability").checked = false; notice("New-claim mode. Entered evidence is preserved; edit it for the new claim."); updateControls(); window.JevUI?.showView("new-claim");
+      mode = "initial"; draftAnchor = null; draftSubmissionDate = null; resolutionBinding = null; byId("resolves-inability").checked = false; notice("New-claim mode. Entered evidence is preserved; edit it for the new claim."); updateControls(); window.JevUI?.showView("new-claim");
     });
-    byId("edit-selected").addEventListener("click", () => {
-      if (!claim || byId("edit-selected").disabled) return;
-      if (!window.confirm("Replace the form's entered evidence with the selected claim's current evidence? Any unsaved form edits will be replaced.")) return;
-      for (const field of fields) byId(`claim-${field}`).value = claim.evidence[field] ?? "";
-      mode = "revision"; draftAnchor = { ...claim.anchor }; resolutionBinding = null; byId("revision-action").value = ""; byId("resolves-inability").checked = false;
-      notice("Choose an explicit action. Full revised evidence will be submitted; the server validates eligibility and counts."); updateControls(); window.JevUI?.showView("new-claim");
-    });
+    byId("edit-selected").addEventListener("click", () => openRevision());
     byId("revision-action").addEventListener("change", updateControls);
     byId("resolves-inability").addEventListener("change", () => { resolutionBinding = byId("resolves-inability").checked ? claim?.context.active_inability_operation_id : null; });
     byId("report-inability").addEventListener("click", () => submit("inability"));
@@ -166,13 +326,16 @@ window.JevCommandUI = (() => {
       if (manager.snapshot().inFlight) return;
       if (window.confirm("Forget local tracking only? The request may already have persisted. Forgetting does not cancel or undo it; another command could duplicate work or conflict. Exact resubmission will no longer be available here.")) manager.forget();
     });
-    byId("receipt-toggle").addEventListener("click", () => {
-      const open = byId("receipt-details").hidden;
-      byId("receipt-details").hidden = !open;
-      byId("receipt-toggle").setAttribute("aria-expanded", String(open));
-      byId("receipt-toggle").textContent = open ? "Hide submission details" : "View submission details";
+    byId("receipt-toggle").addEventListener("click", () => setReceiptDetails(byId("receipt-details").hidden));
+    byId("receipt-answer").addEventListener("click", () => {
+      if (!receiptResponse || manager.snapshot().blocked) return;
+      const response = receiptResponse;
+      window.JevUI?.openClaimAction(response, current => {
+        if (current.context?.obligation?.action === response.action) openRevision(response.action);
+      });
     });
+    byId("receipt-dismiss").addEventListener("click", () => dismissReceipt(true));
     renderState(manager.snapshot());
   }
-  return { start, setClaim, receiptSummary };
+  return { start, setClaim, receiptSummary, dismissReceipt };
 })();

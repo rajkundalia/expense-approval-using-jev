@@ -24,6 +24,7 @@ def test_ui_assets_and_api_survive_other_launch_directory(tmp_path, monkeypatch)
             assert f'id="view-{view}"' in root.text
             assert f'id="nav-{view}"' in root.text
         assert root.text.count('id="claim-form"') == 1
+        assert 'id="claim-invoice_date" type="date"' in root.text
         assert root.text.count('id="invoice-date"') == 1
         assert 'id="view-claim-detail"' in root.text
         for tab in ("summary", "history", "actions", "decision"):

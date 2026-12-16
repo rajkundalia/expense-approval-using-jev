@@ -23,7 +23,7 @@ window.JevUI = (() => {
   }
   const categories = { WELLNESS: "Wellness", SMARTPHONE: "Smartphone", BROADBAND: "Broadband", MOBILE_BILL: "Mobile bill", BUSINESS_HOTEL: "Business hotel", BUSINESS_TRANSPORT: "Business transport" };
   const category = value => categories[value] ?? value;
-  const statuses = { PROCESSABLE: "Eligible for processing", NEED_INFO: "More information needed", HUMAN_REVIEW: "Review required", POLICY_RESTRICTION: "Policy restriction", CANCELLED: "Cancelled", REFERRED: "Referred", TECHNICAL_FAILURE: "A check could not finish" };
+  const statuses = { PROCESSABLE: "Eligible for processing", NEED_INFO: "More information needed", HUMAN_REVIEW: "Review required", POLICY_RESTRICTION: "Closed · Policy restriction", CANCELLED: "Cancelled", REFERRED: "Referred", TECHNICAL_FAILURE: "A check could not finish" };
   function status(anchor) {
     return anchor?.status == null ? "No completed decision recorded" : statuses[anchor.status] ?? anchor.status;
   }
@@ -106,9 +106,11 @@ window.JevUI = (() => {
     next.append(node("h2", "Next steps"));
     const context = claim.context;
     const actionsAvailable = claim.actions.some(action => action.available);
-    const nextStep = () => context.obligation
-      ? node("p", context.obligation.question_text || "This claim needs a response. Review the required action.", "notice")
-      : node("p", actionsAvailable ? "Review the actions available for this claim." : "No employee action is currently available.");
+    const nextStep = () => {
+      if (claim.anchor.status === "POLICY_RESTRICTION") return node("p", "This claim is closed, so it can’t be changed or cancelled.");
+      if (context.obligation) return node("p", context.obligation.question_text || "This claim needs a response. Review the required action.", "notice");
+      return node("p", actionsAvailable ? "Review the actions available for this claim." : "No employee action is currently available.");
+    };
     next.append(nextStep(), actionLink("Review actions →", () => setTab("actions", true)), actionLink("Understand this decision →", () => showView("decision-explorer")));
     layout.append(invoice, next); panel.replaceChildren(layout);
     const record = technical(panel, "Claim identifiers & saved evidence");
@@ -306,7 +308,7 @@ window.JevUI = (() => {
     }
     listing(panel); listing(byId("overview-claims"), true);
   }
-  function refresh() {
+  function refresh(onCurrentClaim) {
     gate.invalidate(); clear();
     if (!state.employee) return;
     const employee = encodeURIComponent(state.employee);
@@ -314,6 +316,7 @@ window.JevUI = (() => {
     if (state.claim) read("current", state.claim, `/api/claims/${encodeURIComponent(state.claim)}`, (panel, claim) => {
       renderCurrent(panel, claim);
       window.JevCommandUI?.setClaim(claim);
+      if (activeView === "claim-detail" && typeof onCurrentClaim === "function") onCurrentClaim(claim);
     });
     if (state.claim && window.JevHistory) {
       read("history", state.claim, `/api/claims/${encodeURIComponent(state.claim)}/history`, window.JevHistory.history);
@@ -328,6 +331,18 @@ window.JevUI = (() => {
       renderAllowances(byId("overview-allowances"), data, true);
     });
     else { message(byId("allowances-body"), "Choose an invoice date to view allowances."); message(byId("overview-allowances"), "Choose an invoice date to view allowances."); }
+  }
+  function openClaimAction({ claim_id, employee_id }, onCurrentClaim) {
+    if (state.employee !== employee_id) {
+      state.employee = employee_id;
+      state.offset = 0;
+      state.previous = [];
+      byId("employee-current").textContent = employee_id;
+    }
+    state.claim = claim_id;
+    setTab("actions");
+    showView("claim-detail");
+    refresh(onCurrentClaim);
   }
   const tabs = ["summary", "history", "actions", "decision"];
   function setTab(name, focus = false) {
@@ -361,6 +376,7 @@ window.JevUI = (() => {
       menuOpen = false; byId("sidebar").className = "sidebar"; byId("menu-toggle").setAttribute("aria-expanded", "false");
       return;
     }
+    if (activeView !== null) window.JevCommandUI?.dismissReceipt();
     activeView = name;
     for (const key of Object.keys(views)) {
       byId(`view-${key}`).hidden = key !== name;
@@ -433,6 +449,6 @@ window.JevUI = (() => {
     byId("invoice-date").addEventListener("input", () => { state.date = byId("invoice-date").value; refresh(); });
     byId("refresh").addEventListener("click", refresh);
   }
-  return { start, renderCurrent, renderAllowances, showView, category, status };
+  return { start, renderCurrent, renderAllowances, showView, openClaimAction, category, status };
 })();
 window.JevUI.start();

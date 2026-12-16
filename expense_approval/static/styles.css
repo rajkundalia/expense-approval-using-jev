@@ -134,6 +134,7 @@ label { display: block; font-size: 13px; font-weight: 600; }
 label span { color: var(--muted); font-weight: 400; }
 input:not([type="checkbox"]), select, textarea { min-width: 0; width: 100%; min-height: 38px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 15px; }
 label + :is(input,select,textarea) { margin-top: 4px; }
+.field-hint { margin-top: 4px; color: var(--muted); font-size: 13px; }
 .date-context input[type="date"] { min-height: 28px; padding: 2px 4px; width: auto; border: 0; }
 textarea { display: block; min-height: 54px; height: 54px; resize: vertical; }
 .form-aside { padding: 11px 0; }
@@ -142,8 +143,9 @@ textarea { display: block; min-height: 54px; height: 54px; resize: vertical; }
 .revision-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 13px 17px; border-bottom: 1px solid var(--line); }
 #revision-controls { padding: 12px 17px; border-top: 1px solid var(--line); }
 #revision-controls p { margin: 8px 0; }
-.submit-row { display: flex; align-items: center; justify-content: space-between; flex-direction: row-reverse; gap: 9px; padding: 10px 17px; background: var(--mint); border-radius: 0 0 9px 9px; }
-.submit-row span { font-size: 13px; color: var(--muted); }
+#reported-issue-resolution { margin-top: 12px; }
+#reported-issue-hint { color: var(--muted); font-size: 13px; }
+.submit-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 10px 17px; background: var(--mint); border-radius: 0 0 9px 9px; }
 #form-feedback:not(:empty) { padding: 10px 17px; }
 .back-button { margin-bottom: 12px; }
 .claim-hero { display: flex; justify-content: space-between; gap: 17px; padding: 15px 18px; }
@@ -206,19 +208,22 @@ pre { margin: 8px 0; padding: 11px; background: var(--canvas); white-space: pre-
 .informational { border-top: 3px solid var(--muted); }
 .informational .assessment-kind { color: var(--muted); background: var(--canvas); }
 .assessment-grid + p { margin-top: 12px; color: var(--muted); }
-.workspace-footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; align-items: baseline; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); margin-top: 17px; padding-top: 10px; }
-.workspace-footer details { max-width: 490px; margin: 0; }
-.workspace-footer summary { background: transparent; }
-.command-dock { position: fixed; z-index: 9; bottom: 0; right: 0; left: 220px; max-height: 48vh; overflow: auto; padding: 13px 26px; background: var(--surface); border-top: 1px solid var(--line); box-shadow: 0 -6px 24px #172e3c20; }
-.command-dock[data-blocked="true"] { border-top-color: #c68b31; background: #fff6e6; }
+.workspace-footer { color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); margin-top: 17px; padding-top: 10px; }
+.submission-card { margin-top: 16px; border-inline-start: 4px solid var(--teal); }
+.submission-card[data-tone="attention"] { border-inline-start-color: var(--amber); background: #fff9ef; }
 .command-summary { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
-#receipt-label { margin-top: 3px; }
+.command-summary-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.command-summary-actions:not(:has(> :not([hidden]))) { display: none; }
+#receipt-label { margin-top: 4px; color: var(--muted); }
+#receipt-label:empty { display: none; }
 #retained-command, #receipt-details { margin-top: 10px; }
+#receipt-details { border-top: 1px solid var(--line); padding-top: 10px; }
+#command-receipt h3 { font-size: 14px; }
+#command-receipt h3:not(:first-child) { margin-top: 10px; }
 #retained-command p, #receipt-details p { margin-bottom: 4px; }
 #retained-command details { margin: 0; }
 #retained-command summary { background: #f7e9cc; color: #664414; }
 #command-recovery { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-body:has(.command-dock:not([hidden])) #workspace { padding-bottom: 50vh; }
 @media (max-width: 1120px) {
   #overview-allowances .allowance-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
@@ -226,9 +231,8 @@ body:has(.command-dock:not([hidden])) #workspace { padding-bottom: 50vh; }
   .sidebar { display: none; top: 58px; }
   .sidebar.is-open, .mobile-menu { display: block; }
   .app-shell { margin-left: 0; }
-  .command-dock { left: 0; }
   .workspace-label, .employee-mark { display: none; }
-  .topbar, #employee-form, .command-dock, #workspace { padding-inline: 15px; }
+  .topbar, #employee-form, #workspace { padding-inline: 15px; }
   .form-layout, .summary-layout { grid-template-columns: 1fr; }
 }
 @media (max-width: 600px) {

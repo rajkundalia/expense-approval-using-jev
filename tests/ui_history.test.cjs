@@ -118,6 +118,24 @@ test('post-command history refresh failures preserve receipts, retained identiti
   await flush(); assert.equal(ui.el('retained-command').textContent, identity); assert.match(identity, /Persistence uncertain/);
 });
 
+test('leaving a claim clears its completed report receipt', async () => {
+  const ui = uiSetup(); await select(ui);
+  respond(ui.calls.find(call => call.url === '/api/claims/a'), claim('a'));
+  await flush();
+  ui.el('report-inability').fire('click');
+  const post = ui.calls.at(-1);
+  respond(post, bodyFor({ kind: 'inability', body: JSON.parse(post.options.body) }));
+  await flush();
+  assert.equal(ui.el('receipt-summary').textContent, 'Inability report recorded');
+  assert.equal(ui.el('command-status').hidden, false);
+
+  ui.el('back-to-claims').fire('click');
+  assert.equal(ui.el('view-my-claims').hidden, false);
+  assert.equal(ui.el('command-status').hidden, true);
+  ui.el('nav-overview').fire('click');
+  assert.equal(ui.el('command-status').hidden, true);
+});
+
 
 test('probability meters are visual only and preserve exact labels, order and complete evidence', () => {
   const ui = uiSetup(); const data = detailsData(); const saved = choice('J2');
