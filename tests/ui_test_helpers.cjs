@@ -6,11 +6,16 @@ class Element {
   constructor(tag) { this.tag = tag; this.children = []; this.listeners = {}; this.attributes = {}; this.value = ''; this.ownText = ''; this.checked = false; }
   set textContent(value) { this.ownText = String(value); this.children = []; }
   get textContent() { return this.ownText + this.children.map(child => child.textContent).join(' '); }
-  append(...children) { this.children.push(...children); }
+  append(...children) {
+    for (const child of children) {
+      if (child.parentElement) child.parentElement.children = child.parentElement.children.filter(item => item !== child);
+      child.parentElement = this; this.children.push(child);
+    }
+  }
   replaceChildren(...children) { this.ownText = ''; this.children = children; }
   setAttribute(key, value) { this.attributes[key] = value; }
   addEventListener(event, listener) { this.listeners[event] = listener; }
-  fire(event) { this.listeners[event]?.({ preventDefault() {} }); }
+  fire(event, extra = {}) { this.listeners[event]?.({ preventDefault() {}, ...extra }); }
   focus() { this.onFocus?.(); }
   find(tag) { return this.children.flatMap(child => [ ...(child.tag === tag ? [child] : []), ...child.find(tag) ]); }
 }
@@ -26,7 +31,9 @@ function memoryStorage() {
 function setup(commands = false, storage = memoryStorage(), history = false) {
   const elements = new Map(); const calls = []; let sequence = 0;
   const uuid = () => `00000000-0000-4000-8000-${String(++sequence).padStart(12, '0')}`;
+  const windowListeners = {};
   const window = {
+    location: { hash: "" }, addEventListener(event, listener) { windowListeners[event] = listener; },
     fetch(url, options) { return new Promise((resolve, reject) => calls.push({ url, options, resolve, reject })); },
     sessionStorage: storage, crypto: { randomUUID: uuid }, confirm: () => true,
   };
@@ -38,7 +45,7 @@ function setup(commands = false, storage = memoryStorage(), history = false) {
   const files = commands ? ['api.js', 'commands.js', 'command-ui.js', 'app.js'] : ['api.js', 'app.js'];
   if (history) files.splice(files.length - 1, 0, 'history.js');
   for (const file of files) vm.runInContext(fs.readFileSync(path.join(__dirname, '../expense_approval/static', file), 'utf8'), context);
-  return { window, document, calls, uuid, storage, el: document.getElementById, employee(value) { document.getElementById('employee').value = value; document.getElementById('employee').fire('input'); document.getElementById('employee-form').fire('submit'); } };
+  return { window, document, calls, uuid, storage, windowListeners, el: document.getElementById, employee(value) { document.getElementById('employee').value = value; document.getElementById('employee').fire('input'); document.getElementById('employee-form').fire('submit'); } };
 }
 const flush = () => new Promise(resolve => setImmediate(resolve));
 function respond(call, body, status = 200) { call.resolve({ status, ok: status < 400, json: async () => body }); }

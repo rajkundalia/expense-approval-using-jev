@@ -50,7 +50,7 @@ test('History retains failed typed captures, API collection order and independen
   for (const expected of ['INVALID', 'ACCEPTED', 'PARTIAL', 'type', 'null', '<img src=x onerror=evil()>', '9999999999999999.99', 'Enter a valid amount', 'INCOMPLETE', 'CAPTURED', 'UNSUPPORTED', 'COMPLETED_UNATTESTED', 'HANDOFF', 'application completion', 'finalization completion', 'TIMEOUT', 'CANCELLATION']) assert.ok(text.includes(expected), expected);
   assert.ok(text.indexOf('later timestamp first') < text.indexOf('earlier timestamp second'));
   assert.equal(panel.find('img').length, 0); assert.match(text, /not a completed claim decision/);
-  assert.match(text, /All evaluation execution records/); assert.match(text, /J3\/J4 findings are presented separately/);
+  assert.match(text, /All evaluation execution records/); assert.match(text, /No saved interpretation returned/);
 });
 
 test('all diagnostic states retain stored disposition, attribution and no invented J3 confidence', () => {
@@ -60,7 +60,7 @@ test('all diagnostic states retain stored disposition, attribution and no invent
   for (const expected of ['ABSENT', 'INCOMPLETE', 'UNAVAILABLE', 'FAILURE', 'UNSUPPORTED', 'FINDING', 'STALE', 'HISTORICAL_STATE', disclaimer, 'earlier evidence', 'accepted response', 'subject']) assert.ok(text.includes(expected), expected);
   const j3Only = historyData(); j3Only.diagnostics = [diagnostic('J3', 'FINDING')];
   ui.window.JevHistory.history(ui.el('history-body'), j3Only);
-  assert.doesNotMatch(ui.el('history-body').textContent, /confidence/);
+  assert.doesNotMatch(ui.el('history-body').find('article')[0].children.filter(child => child.tag !== 'details').map(child => child.textContent).join(' '), /confidence/i);
   assert.match(ui.el('history-body').textContent, /not the probability that the claim decision is correct/);
 });
 
@@ -80,13 +80,15 @@ test('new panels load, clear selections immediately and reject stale successes a
   const ui = uiSetup(); await select(ui);
   const oldHistory = ui.calls.find(call => call.url === '/api/claims/a/history'); const oldDetails = ui.calls.find(call => call.url === '/api/claims/a/decision-details');
   assert.match(ui.el('history-body').textContent, /Loading/); assert.match(ui.el('decision-details-body').textContent, /Loading/);
-  await select(ui, 'b');
+  ui.employee('second employee');
+  respond(ui.calls.at(-1), { items: [{ ...claim('b'), requested_reimbursement: '1000.00' }], offset: 0, next_offset: null }); await flush();
+  ui.el('claims-body').find('button')[0].fire('click');
   respond(ui.calls.find(call => call.url === '/api/claims/b/history'), historyData('b'));
   respond(ui.calls.find(call => call.url === '/api/claims/b/decision-details'), detailsData('b')); await flush();
   respond(oldHistory, { ...historyData('a'), revisions: [{ submitted_at: 'old', action: 'OLD_A', disposition: 'ACCEPTED' }] }); oldDetails.reject(new Error('old details failed')); await flush();
   assert.doesNotMatch(ui.el('history-body').textContent, /OLD_A/); assert.doesNotMatch(ui.el('decision-details-body').textContent, /old details failed/);
   assert.ok(ui.el('history-body').textContent.includes('b')); assert.equal(ui.el('decision-details-body').attributes['aria-busy'], 'false');
-  ui.el('employee').fire('input'); assert.match(ui.el('history-body').textContent, /Select a claim/); assert.match(ui.el('decision-details-body').textContent, /Select a claim/);
+  ui.employee('third employee'); assert.match(ui.el('history-body').textContent, /Select a claim/); assert.match(ui.el('decision-details-body').textContent, /Select a claim/);
 });
 
 test('newer refresh errors replace loading while older same-selection results stay ignored', async () => {
@@ -114,4 +116,19 @@ test('post-command history refresh failures preserve receipts, retained identiti
   const identity = ui.el('retained-command').textContent;
   for (const call of ui.calls.filter(call => /history|decision-details/.test(call.url))) call.reject(new Error('failed history'));
   await flush(); assert.equal(ui.el('retained-command').textContent, identity); assert.match(identity, /Persistence uncertain/);
+});
+
+
+test('probability meters are visual only and preserve exact labels, order and complete evidence', () => {
+  const ui = uiSetup(); const data = detailsData(); const saved = choice('J2');
+  saved.choice.probabilities = { SUPPORTED: '0.70000000000000000001', UNRELATED: '0.29999999999999999999', UNCLEAR: '0', INCONSISTENT: '<svg onload=evil()>' };
+  data.evaluations = [saved]; ui.window.JevHistory.decisionDetails(ui.el('decision-details-body'), data);
+  const panel = ui.el('decision-details-body');
+  assert.equal(panel.find('meter').length, 3);
+  assert.equal(panel.find('meter')[0].attributes.value, '0.70000000000000000001');
+  assert.match(panel.textContent, /0\.29999999999999999999/);
+  assert.match(panel.textContent, /Visual unavailable/); assert.equal(panel.find('svg').length, 0);
+  assert.ok(panel.textContent.includes('<svg onload=evil()>'));
+  assert.match(panel.textContent, /J2 evidence & provenance/);
+  assert.match(panel.textContent, /No J3 assessment recorded/); assert.match(panel.textContent, /No J4 assessment recorded/);
 });

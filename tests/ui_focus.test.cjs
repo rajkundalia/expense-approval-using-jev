@@ -41,3 +41,37 @@ test('storage denial and explicit forgetting retain useful focus without sending
   assert.equal(ui.document.activeElement, ui.el('retained-command'));
   assert.equal(ui.el('submit-evidence').disabled, false);
 });
+
+
+test('view changes focus stable headings, Escape closes mobile navigation, late reads do not steal focus', async () => {
+  const ui = setup(true); ui.employee('employee');
+  ui.el('nav-decision-explorer').fire('click');
+  assert.equal(ui.document.activeElement, ui.el('workspace-title'));
+  respond(ui.calls[0], { items: [], offset: 0, next_offset: null }); await flush();
+  assert.equal(ui.document.activeElement, ui.el('workspace-title'));
+  ui.el('menu-toggle').fire('click'); assert.equal(ui.el('menu-toggle').attributes['aria-expanded'], 'true');
+  ui.el('sidebar').fire('keydown', { key: 'Escape' });
+  assert.equal(ui.el('menu-toggle').attributes['aria-expanded'], 'false');
+  assert.equal(ui.document.activeElement, ui.el('menu-toggle'));
+  ui.window.location.hash = '#allowances'; ui.windowListeners.hashchange();
+  assert.equal(ui.el('view-allowances').hidden, false);
+});
+
+test('claim detail tabs use arrow keys and return to the selected row on the same page', async () => {
+  const ui = setup(true); ui.employee('employee');
+  respond(ui.calls[0], { items: [], offset: 0, next_offset: 50 }); await flush();
+  ui.el('claims-body').find('button').at(-1).fire('click');
+  respond(ui.calls[1], { items: [claim()], offset: 50, next_offset: null }); await flush();
+  ui.el('claims-body').find('button')[0].fire('click');
+  assert.equal(ui.el('view-claim-detail').hidden, false);
+  ui.el('tab-summary').fire('keydown', { key: 'ArrowRight' });
+  assert.equal(ui.document.activeElement, ui.el('tab-history'));
+  assert.equal(ui.el('panel-history').hidden, false);
+  assert.equal(ui.el('panel-summary').hidden, true);
+  respond(ui.calls[2], { items: [claim()], offset: 50, next_offset: null }); await flush();
+  const reads = ui.calls.length;
+  ui.el('back-to-claims').fire('click');
+  assert.equal(ui.el('view-my-claims').hidden, false);
+  assert.match(ui.el('claims-body').textContent, /Page 2/);
+  assert.equal(ui.calls.length, reads);
+});

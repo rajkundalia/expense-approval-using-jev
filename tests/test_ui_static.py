@@ -20,6 +20,21 @@ def test_ui_assets_and_api_survive_other_launch_directory(tmp_path, monkeypatch)
         assert "text/html" in root.headers["content-type"]
         assert 'id="employee-form"' in root.text
         assert 'id="invoice-date"' in root.text
+        for view in ("overview", "new-claim", "my-claims", "allowances", "decision-explorer"):
+            assert f'id="view-{view}"' in root.text
+            assert f'id="nav-{view}"' in root.text
+        assert root.text.count('id="claim-form"') == 1
+        assert root.text.count('id="invoice-date"') == 1
+        assert 'id="view-claim-detail"' in root.text
+        for tab in ("summary", "history", "actions", "decision"):
+            assert f'id="tab-{tab}"' in root.text
+            assert f'id="panel-{tab}"' in root.text
+        actions_panel = root.text.split('id="panel-actions"', 1)[1].split('id="panel-decision"', 1)[0]
+        assert 'id="action-feedback" class="error" role="status"' in actions_panel
+        assert root.text.count('id="revision-target"') == 1
+        assert 'id="command-status"' in root.text
+        assert 'href="#workspace-title"' in root.text
+        assert 'https://' not in root.text
         for asset, content_type in (
             ("app.js", "javascript"),
             ("api.js", "javascript"),

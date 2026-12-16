@@ -136,10 +136,12 @@ test('UI keeps raw and dirty inputs, explicitly binds revisions and preserves re
   assert.equal(request.raw_input.invoice_item_amount, '0012.300'); assert.equal(request.raw_input.employee_justification, '  dirty revised explanation  ');
   ui.employee('another employee'); assert.equal(ui.el('submit-evidence').disabled, true);
   const body = bodyFor({ kind: 'revision', body: request }, { current_claim: c });
-  body.command_result.outcome = 'INVALID'; body.command_result.validation_issues = [{ location: ['invoice_item_amount'], code: 'bad_money', message: '<b>Invalid amount</b>' }];
+  body.command_result.outcome = 'INVALID'; body.command_result.validation_issues = [{ location: ['raw_input', 'invoice_item_amount', 0], code: 'bad_money', message: '<b>Invalid amount</b>' }];
   respond(post, body, 422); await flush();
   assert.match(ui.el('command-receipt').textContent, /INVALID/);
-  assert.match(ui.el('command-receipt').textContent, /<b>Invalid amount<\/b>/); assert.equal(ui.el('command-receipt').find('b').length, 0);
+  assert.ok(ui.el('command-receipt').textContent.includes('["raw_input","invoice_item_amount",0] · bad_money · <b>Invalid amount</b>'));
+  assert.equal(ui.el('command-receipt').find('b').length, 0);
+  assert.equal(ui.el('command-receipt').find('button').length, 0);
   assert.match(ui.el('current-body').textContent, /Select a claim/);
   const latest = ui.calls.at(-1); latest.reject(new Error('refresh failed')); await flush();
   assert.match(ui.el('command-receipt').textContent, /INVALID/);
@@ -205,6 +207,8 @@ for (const [field, replacement] of [['evidence_version', 2], ['state_version', 3
   test(`revision draft blocks changed ${field} without rebasing entered evidence`, async () => {
     const ui = setup(true); const original = claim();
     ui.window.JevCommandUI.setClaim(original); ui.el('edit-selected').fire('click');
+    const boundTarget = 'Bound claim claim · Evidence version 1 · State version 2';
+    assert.equal(ui.el('revision-target').textContent, boundTarget);
     ui.el('claim-employee_justification').value = 'dirty evidence from original anchor';
     ui.el('revision-action').value = 'SEMANTIC_RESPONSE'; ui.el('revision-action').fire('change');
     // Mutate the original object too: the draft must retain an independent copy.
@@ -212,15 +216,41 @@ for (const [field, replacement] of [['evidence_version', 2], ['state_version', 3
     ui.window.JevCommandUI.setClaim(original);
     assert.equal(ui.el('submit-evidence').disabled, true);
     assert.match(ui.el('form-mode').textContent, /claim changed|another claim/);
+    assert.equal(ui.el('revision-target').textContent, boundTarget);
     assert.equal(ui.el('claim-employee_justification').value, 'dirty evidence from original anchor');
     ui.el('claim-form').fire('submit'); await flush();
     assert.equal(ui.calls.length, 0); assert.match(ui.el('form-feedback').textContent, /review and reload/);
-    ui.window.JevCommandUI.setClaim(null); ui.window.JevCommandUI.setClaim(claim('elsewhere'));
+    ui.window.JevCommandUI.setClaim(null);
+    assert.equal(ui.el('revision-target').textContent, boundTarget);
+    ui.window.JevCommandUI.setClaim(claim('elsewhere'));
+    assert.equal(ui.el('revision-target').textContent, boundTarget);
     ui.window.JevCommandUI.setClaim(original);
     assert.equal(ui.el('submit-evidence').disabled, true);
     assert.equal(ui.el('claim-employee_justification').value, 'dirty evidence from original anchor');
   });
 }
+
+test('local cancellation, inability and named retry failures are reported in Actions', async () => {
+  const unavailable = 'This action is not currently projected as available.';
+  for (const [button, target, expected] of [
+    ['cancel-claim', { ...claim(), actions: [] }, unavailable],
+    ['report-inability', { ...claim(), actions: [] }, unavailable],
+    ['retry-claim', { ...claim(), technical_retry: null }, 'No complete named retry descriptor is available.'],
+  ]) {
+    const ui = setup(true);
+    ui.el('form-feedback').textContent = 'Draft feedback';
+    ui.window.JevCommandUI.setClaim(target);
+    // Simulate a stale activation after the projected action becomes unavailable.
+    ui.el(button).fire('click'); await flush();
+    assert.equal(ui.el('action-feedback').textContent, expected);
+    assert.equal(ui.el('form-feedback').textContent, 'Draft feedback');
+    assert.equal(ui.el('command-status').hidden, true);
+    assert.equal(ui.el('command-receipt').textContent, '');
+    assert.equal(ui.calls.length, 0);
+    ui.window.JevCommandUI.setClaim(null);
+    assert.equal(ui.el('action-feedback').textContent, '');
+  }
+});
 
 test('unchanged full anchor refresh preserves dirty draft and explicit selected action', async () => {
   const ui = setup(true); const original = claim();
@@ -300,5 +330,41 @@ test('saved allowance explanations render safely in independent command and prog
     assert.match(ui.el('current-body').textContent, /Select a claim/);
     ui.calls.at(-1).reject(new Error('read failed')); await flush();
     assert.ok(ui.el('command-receipt').textContent.includes(message));
+  }
+});
+
+
+test('navigation preserves revision mode, exact command identities and unresolved restrictions', async () => {
+  const ui = setup(true); const current = claim(); ui.window.JevCommandUI.setClaim(current);
+  ui.el('edit-selected').fire('click'); ui.el('revision-action').value = 'SEMANTIC_RESPONSE'; ui.el('revision-action').fire('change');
+  ui.el('claim-employee_justification').value = 'dirty response';
+  for (const name of ['overview', 'my-claims', 'allowances', 'decision-explorer', 'new-claim']) ui.el(`nav-${name}`).fire('click');
+  assert.match(ui.el('form-mode').textContent, /Revision draft/);
+  assert.equal(ui.el('revision-action').value, 'SEMANTIC_RESPONSE');
+  assert.equal(ui.el('claim-employee_justification').value, 'dirty response');
+  ui.el('claim-form').fire('submit'); const request = ui.calls[0];
+  assert.equal(JSON.parse(request.options.body).action, 'SEMANTIC_RESPONSE');
+  request.reject(new Error('lost response')); await flush();
+  for (const name of ['overview', 'my-claims', 'allowances', 'decision-explorer', 'new-claim']) {
+    ui.el(`nav-${name}`).fire('click');
+    assert.equal(ui.el('command-status').hidden, false);
+    assert.equal(ui.el('command-recovery').hidden, false);
+    assert.equal(ui.el('submit-evidence').disabled, true);
+  }
+  assert.equal(ui.calls.length, 1);
+  ui.el('resubmit-command').fire('click'); assert.equal(ui.calls[1].options.body, request.options.body);
+  assert.equal(ui.calls[1].url, request.url);
+});
+
+test('friendly receipts never promote admission, replay, incomplete or uncertain results to processing', () => {
+  const ui = setup(true); const summarize = ui.window.JevCommandUI.receiptSummary;
+  const receipt = (body, label = 'Definitive command result received.') => ({ label, body });
+  assert.match(summarize(receipt({ command_result: { outcome: 'ADMITTED' }, current_claim: { anchor: { status: 'PROCESSABLE' } } })), /no completed decision/);
+  assert.match(summarize(receipt({ progression: { recorded_outcome: { outcome: 'PROCESSABLE' } } })), /eligible for processing/);
+  for (const [label, expected] of [['Historical replay received.', /not resumed/], ['Committed incomplete execution.', /incomplete/], ['Persistence uncertain.', /needs attention/]]) {
+    assert.match(summarize(receipt({ progression: { recorded_outcome: { outcome: 'PROCESSABLE' } } }, label)), expected);
+  }
+  for (const outcome of ['POLICY_RESTRICTION', 'INVALID', 'DUPLICATE_CONFLICT', 'STALE', 'NOT_EDITABLE', 'ACTION_NOT_ALLOWED', 'LIMIT_REACHED', 'CANCELLED', 'REFERRED']) {
+    assert.doesNotMatch(summarize(receipt({ command_result: { outcome } })), /eligible for processing/);
   }
 });
