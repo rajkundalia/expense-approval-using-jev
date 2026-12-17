@@ -13,7 +13,7 @@
   <p class="sidebar-label">Your workspace</p>
   <nav aria-label="Workspace">
     <button id="nav-overview" type="button" aria-controls="view-overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"/></svg>Overview</button>
-    <button id="nav-new-claim" type="button" aria-controls="view-new-claim"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8 M8 12h8"/></svg>New claim</button>
+    <button id="nav-new-claim" type="button" aria-controls="view-new-claim"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8 M8 12h8"/></svg><span id="nav-claim-form-label">New claim</span></button>
     <button id="nav-my-claims" type="button" aria-controls="view-my-claims"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6V3h10v14h-3 M5 7h10v14H5z M8 11h4 M8 15h4"/></svg>My claims</button>
     <button id="nav-allowances" type="button" aria-controls="view-allowances"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h17v14H3z M3 6V4h14v2 M20 11h-6v5h6"/></svg>Allowances</button>
     <button id="nav-decision-explorer" type="button" aria-controls="view-decision-explorer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5 M16 3h5v5 M3 16v5h5 M21 16v5h-5 M5 12s3-4 7-4 7 4 7 4-3 4-7 4-7-4-7-4"/><circle cx="12" cy="12" r="1"/></svg>Decision Explorer</button>
@@ -27,7 +27,7 @@
     <button id="refresh" type="button"><span aria-hidden="true">↻</span> Refresh</button>
     <span class="employee-mark" aria-hidden="true">◎</span>
     <span class="employee-identity"><small>Viewing employee</small><strong id="employee-current">No employee selected</strong></span>
-    <button id="employee-switch" class="text-button" type="button" aria-expanded="false" aria-controls="employee-form">Switch employee <span aria-hidden="true">⌄</span></button>
+    <button id="employee-switch" type="button" aria-expanded="false" aria-controls="employee-form">Switch employee <span aria-hidden="true">⌄</span></button>
   </div>
 </header>
 <form id="employee-form" hidden>
@@ -53,8 +53,15 @@
   </section>
 <section id="view-new-claim" aria-label="Claim form" hidden><div class="form-layout"><section class="surface form-card">
   <div class="revision-heading" id="revision-heading" hidden>
-    <div><h2 id="form-mode">Revision draft</h2><p id="revision-target" class="supporting"></p></div>
-    <button id="new-claim" type="button">Switch to new claim</button>
+    <div>
+      <h2 id="revision-subject"></h2>
+      <p id="revision-status" role="status" hidden></p>
+      <details class="revision-reference"><summary>Claim reference</summary><p id="revision-target" class="supporting"></p></details>
+    </div>
+    <div class="heading-actions">
+      <button class="primary" id="open-latest-claim" type="button" hidden>View latest claim</button>
+      <button id="new-claim" type="button">Switch to new claim</button>
+    </div>
   </div>
   <form id="claim-form" novalidate>
         <fieldset><legend>Employee &amp; invoice</legend><div class="form-grid">
@@ -107,10 +114,17 @@
     <div id="panel-actions" class="claim-panel" role="tabpanel" aria-labelledby="tab-actions" hidden>
       <h2>Available actions</h2><div id="action-context" aria-live="polite"></div>
       <p id="action-feedback" class="error" role="status"></p>
-      <div class="action-line"><div><strong>Update claim or answer a question</strong><p>Review the current evidence before editing.</p></div><button id="edit-selected" type="button" disabled>Open revision form →</button></div>
-      <div class="action-line"><div><label for="inability-kind">Issue identifying the item or its amount</label><select id="inability-kind"><option value="COMPONENT_UNIDENTIFIABLE">Cannot identify the item</option><option value="COMPONENT_AMOUNT_UNIDENTIFIABLE">Cannot identify its amount</option><option value="INSEPARABLE_BUNDLE">Cannot separate the bundled items</option></select></div><button id="report-inability" type="button" disabled>Report issue</button></div>
+      <div class="claim-edit-action" id="claim-edit-action" hidden><button class="primary" id="edit-selected" type="button" disabled>Edit claim details</button></div>
+      <div class="action-line" id="retry-action" hidden><div><strong>Retry a failed check</strong><p id="retry-description"></p></div><button id="retry-claim" type="button" disabled>Retry check</button></div>
       <div class="action-line"><div><label for="cancellation-reason">Cancellation reason (optional)</label><input id="cancellation-reason" type="text"></div><button id="cancel-claim" type="button" disabled>Cancel claim</button></div>
-      <div class="action-line"><div><strong>Retry a failed check</strong><p id="retry-description"></p></div><button id="retry-claim" type="button" disabled>Retry check</button></div>
+      <details id="invoice-issue-action" hidden>
+        <summary>Can’t identify the item or its cost?</summary>
+        <p>Use this if the invoice doesn’t show which item you’re claiming or what that item cost.</p>
+        <div class="action-line">
+          <div><label for="inability-kind">What’s missing from the invoice?</label><select id="inability-kind"><option value="COMPONENT_UNIDENTIFIABLE">I can’t tell which item I’m claiming</option><option value="COMPONENT_AMOUNT_UNIDENTIFIABLE">I can’t find the cost of this item</option><option value="INSEPARABLE_BUNDLE">The invoice only shows a price for the whole bundle</option></select></div>
+          <button id="report-inability" type="button" disabled>Report invoice issue</button>
+        </div>
+      </details>
       <div id="action-evidence"></div>
     </div>
     <div id="panel-decision" class="claim-panel" role="tabpanel" aria-labelledby="tab-decision" hidden><div id="claim-decision-body" aria-live="polite"></div><button id="open-explorer" class="primary" type="button">Open Decision Explorer →</button></div>

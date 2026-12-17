@@ -3,16 +3,24 @@ window.JevCommandUI = (() => {
   const fields = ["employee_id", "merchant_name", "invoice_number", "invoice_date", "invoice_item_name", "invoice_item_amount", "reimbursement_category", "requested_reimbursement", "employee_justification", "invoice_line_number"];
   const revisionActions = ["ORDINARY_CORRECTION", "UNCERTAIN_ITEM_RESPONSE", "RELIABLE_ITEM_RESPONSE", "CATEGORY_RESPONSE", "SEMANTIC_RESPONSE"];
   const revisionLabels = { ORDINARY_CORRECTION: "Correct claim details", UNCERTAIN_ITEM_RESPONSE: "Clarify which item you purchased", RELIABLE_ITEM_RESPONSE: "Respond about the item", CATEGORY_RESPONSE: "Respond about the category", SEMANTIC_RESPONSE: "Answer the purpose question" };
+  const responseLabels = { UNCERTAIN_ITEM_RESPONSE: "Update the item", RELIABLE_ITEM_RESPONSE: "Update the item", CATEGORY_RESPONSE: "Correct the category", SEMANTIC_RESPONSE: "Answer question" };
   const byId = id => document.getElementById(id);
   const businessDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" });
   const rangeDate = new Intl.DateTimeFormat("en-IN", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
   let claim = null, mode = "initial", draftAnchor = null, resolutionBinding = null, manager, refreshReads;
   let draftSubmissionDate = null;
+  let draftEmployeeId = "", draftSubject = "";
   let dismissedReceiptToken = null;
   let receiptResponse = null;
   function text(tag, value) { const element = document.createElement(tag); if (value !== undefined) element.textContent = String(value); return element; }
   function notice(value) { byId("form-feedback").textContent = value; }
   function allowed(action) { return claim?.actions.some(item => item.action === action && item.available); }
+  function responseAction(target) {
+    const action = target?.context?.obligation?.action;
+    return target?.evidence_support === "SUPPORTED" && Object.hasOwn(responseLabels, action)
+      && target.actions.some(item => item.action === action && item.available) ? action : "";
+  }
+  function responseLabel(target) { return responseLabels[responseAction(target)] ?? ""; }
   function draftMatches() {
     return claim && draftAnchor && ["claim_id", "revision_id", "evidence_version", "status", "state_version"].every(field => claim.anchor[field] === draftAnchor[field]);
   }
@@ -42,13 +50,25 @@ window.JevCommandUI = (() => {
     const state = manager.snapshot();
     const blocked = state.blocked || state.inFlight;
     const currentDraft = mode === "revision" && draftMatches();
+    const staleDraft = mode === "revision" && !currentDraft;
     const canResolveIssue = Boolean(currentDraft && claim.context.active_inability_operation_id);
     const action = byId("revision-action").value;
+    const canEdit = claim?.evidence_support === "SUPPORTED" && revisionActions.some(allowed);
+    const canReport = allowed("COMPONENT_INABILITY");
+    const retry = claim?.technical_retry;
+    const canRetry = allowed("TECHNICAL_RETRY") && Boolean(retry?.admission_operation_id);
     byId("submit-evidence").disabled = blocked || (mode === "revision" && (!currentDraft || !allowed(action)));
-    byId("report-inability").disabled = blocked || !allowed("COMPONENT_INABILITY");
+    byId("invoice-issue-action").hidden = !canReport;
+    byId("report-inability").disabled = blocked || !canReport;
     byId("cancel-claim").disabled = blocked || !allowed("CANCELLATION");
-    byId("retry-claim").disabled = blocked || !allowed("TECHNICAL_RETRY") || !claim?.technical_retry?.admission_operation_id;
-    byId("edit-selected").disabled = !claim || claim.evidence_support !== "SUPPORTED" || !revisionActions.some(allowed);
+    byId("retry-action").hidden = !canRetry;
+    byId("retry-claim").disabled = blocked || !canRetry;
+    byId("retry-description").textContent = canRetry
+      ? `${retry.question_kind === "J1" ? "The item category check" : "The reimbursement purpose check"} couldn’t finish. Retry it using your saved claim details.`
+      : "";
+    byId("claim-edit-action").hidden = !canEdit;
+    byId("edit-selected").disabled = !canEdit;
+    byId("edit-selected").textContent = responseLabel(claim) || "Edit claim details";
     byId("reported-issue-resolution").hidden = !canResolveIssue;
     byId("resolves-inability").disabled = !canResolveIssue;
     byId("resubmit-command").disabled = !state.slot || state.inFlight;
@@ -57,7 +77,14 @@ window.JevCommandUI = (() => {
     byId("revision-controls").hidden = mode !== "revision";
     byId("revision-heading").hidden = mode !== "revision";
     byId("submit-evidence").textContent = mode === "initial" ? "Submit claim →" : "Submit revision →";
-    byId("form-mode").textContent = mode === "initial" ? "New claim" : `Revision draft · ${!claim ? "Select and refresh this claim to confirm the draft target." : !draftMatches() ? "The claim changed or another claim is selected. Your draft is kept. Review and reload the current evidence before submitting." : "Draft matches the selected claim."}`;
+    window.JevUI?.setClaimFormMode(mode === "revision");
+    byId("revision-subject").textContent = draftSubject;
+    byId("revision-status").hidden = !staleDraft;
+    byId("revision-status").textContent = !staleDraft ? ""
+      : claim?.anchor.claim_id === draftAnchor?.claim_id
+        ? "This claim changed after you opened the form. Your edits are still here."
+        : "Open the claim this draft belongs to before submitting. Your edits are still here.";
+    byId("open-latest-claim").hidden = !staleDraft || !draftEmployeeId;
     byId("revision-target").textContent = draftAnchor
       ? `Bound claim ${draftAnchor.claim_id} · Evidence version ${draftAnchor.evidence_version} · State version ${draftAnchor.state_version}`
       : "";
@@ -192,7 +219,7 @@ window.JevCommandUI = (() => {
     }
     byId("receipt-summary").textContent = summary;
     byId("receipt-label").textContent = {
-      "Claim is eligible for processing.": "This will be sent for payment.",
+      "Claim is eligible for processing.": window.JevUI?.paymentMessage,
       "Claim submitted": "Your claim was saved. No final decision was returned. Check My claims for the latest status.",
       "Revision submitted": "Your revision was saved. No final decision was returned. Check My claims for the latest status.",
       "Submission saved": "The checks did not finish. Check My claims for the latest status.",
@@ -259,7 +286,7 @@ window.JevCommandUI = (() => {
     feedback.textContent = "";
     try {
       if (manager.snapshot().blocked || manager.snapshot().inFlight) throw new Error("A retained command must be resolved or explicitly forgotten first.");
-      if (kind === "revision" && !draftMatches()) throw new Error("The claim changed or its current anchor is unavailable. Entered evidence is preserved. Explicitly review and reload current evidence before submitting this revision.");
+      if (kind === "revision" && !draftMatches()) throw new Error("View the latest claim before submitting this revision. Your edits are still here.");
       if (kind === "revision" && byId("resolves-inability").checked && resolutionBinding !== claim.context.active_inability_operation_id) throw new Error("Review the reported issue before marking it fixed.");
       if (fromForm) {
         updateInvoiceDateRange();
@@ -282,6 +309,10 @@ window.JevCommandUI = (() => {
       for (const field of fields) byId(`claim-${field}`).value = claim.evidence[field] ?? "";
       mode = "revision"; draftAnchor = { ...claim.anchor }; resolutionBinding = null;
       draftSubmissionDate = claim.original_submission_date;
+      const evidence = claim.evidence;
+      draftEmployeeId = evidence.employee_id?.trim() ?? "";
+      draftSubject = [evidence.invoice_item_name, evidence.merchant_name, evidence.invoice_number && `Invoice ${evidence.invoice_number}`]
+        .filter(Boolean).join(" · ") || "Claim details";
       byId("revision-action").value = action;
       byId("resolves-inability").checked = false;
       notice("");
@@ -296,6 +327,7 @@ window.JevCommandUI = (() => {
     }[action];
     if (responseField) byId(`claim-${responseField}`).focus();
   }
+  function openClaimRevision() { openRevision(responseAction(claim)); }
   function start(refresh) {
     refreshReads = refresh;
     // Access to sessionStorage itself can throw; treat it like any read failure.
@@ -313,9 +345,15 @@ window.JevCommandUI = (() => {
       byId("claim-employee_id").focus();
     });
     byId("new-claim").addEventListener("click", () => {
-      mode = "initial"; draftAnchor = null; draftSubmissionDate = null; resolutionBinding = null; byId("resolves-inability").checked = false; notice("New-claim mode. Entered evidence is preserved; edit it for the new claim."); updateControls(); window.JevUI?.showView("new-claim");
+      mode = "initial"; draftAnchor = null; draftSubmissionDate = null; draftEmployeeId = ""; draftSubject = ""; resolutionBinding = null;
+      byId("resolves-inability").checked = false; notice("Review the form details before submitting a new claim."); updateControls(); window.JevUI?.showView("new-claim");
     });
-    byId("edit-selected").addEventListener("click", () => openRevision());
+    byId("open-latest-claim").addEventListener("click", () => {
+      if (mode === "revision" && draftAnchor && draftEmployeeId) {
+        window.JevUI?.openClaim({ claim_id: draftAnchor.claim_id, employee_id: draftEmployeeId });
+      }
+    });
+    byId("edit-selected").addEventListener("click", openClaimRevision);
     byId("revision-action").addEventListener("change", updateControls);
     byId("resolves-inability").addEventListener("change", () => { resolutionBinding = byId("resolves-inability").checked ? claim?.context.active_inability_operation_id : null; });
     byId("report-inability").addEventListener("click", () => submit("inability"));
@@ -330,12 +368,12 @@ window.JevCommandUI = (() => {
     byId("receipt-answer").addEventListener("click", () => {
       if (!receiptResponse || manager.snapshot().blocked) return;
       const response = receiptResponse;
-      window.JevUI?.openClaimAction(response, current => {
+      window.JevUI?.openClaim(response, current => {
         if (current.context?.obligation?.action === response.action) openRevision(response.action);
       });
     });
     byId("receipt-dismiss").addEventListener("click", () => dismissReceipt(true));
     renderState(manager.snapshot());
   }
-  return { start, setClaim, receiptSummary, dismissReceipt };
+  return { start, setClaim, receiptSummary, dismissReceipt, responseLabel, openClaimRevision };
 })();

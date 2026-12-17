@@ -506,7 +506,15 @@ def _diagnostic(connection, row):
     )
 
 
-def _absent_diagnostics(connection, records, evaluation_ids, current):
+def _absent_diagnostics(connection, records, evaluation_ids, current, diagnostics):
+    # A supported saved run has already rebuilt and matched the exact request
+    # from this subject in the same SQLite snapshot. Only unresolved subjects
+    # need another source read to establish whether an assessment is absent.
+    corroborated = {
+        (entry.question_kind, entry.subject_event_id)
+        for entry in diagnostics
+        if entry.support == "SUPPORTED" and entry.evaluation_id is not None
+    }
     result = []
     for identifier, (view, record) in records.items():
         if view.support != "SUPPORTED":
@@ -529,7 +537,7 @@ def _absent_diagnostics(connection, records, evaluation_ids, current):
             "POLICY_RESTRICTION",
         ):
             kind = "J3"
-        if kind is None:
+        if kind is None or (kind, identifier) in corroborated:
             continue
         try:
             request = (
@@ -662,6 +670,7 @@ def history(connection, *, claim_id):
         records,
         {evaluation["evaluation_id"] for evaluation in evaluations},
         current,
+        diagnostics,
     )
     diagnostic_index = {
         entry.evaluation_id: entry

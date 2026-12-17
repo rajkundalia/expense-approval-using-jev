@@ -24,6 +24,7 @@ window.JevUI = (() => {
   const categories = { WELLNESS: "Wellness", SMARTPHONE: "Smartphone", BROADBAND: "Broadband", MOBILE_BILL: "Mobile bill", BUSINESS_HOTEL: "Business hotel", BUSINESS_TRANSPORT: "Business transport" };
   const category = value => categories[value] ?? value;
   const statuses = { PROCESSABLE: "Eligible for processing", NEED_INFO: "More information needed", HUMAN_REVIEW: "Review required", POLICY_RESTRICTION: "Closed · Policy restriction", CANCELLED: "Cancelled", REFERRED: "Referred", TECHNICAL_FAILURE: "A check could not finish" };
+  const paymentMessage = "This will be sent for payment.";
   function status(anchor) {
     return anchor?.status == null ? "No completed decision recorded" : statuses[anchor.status] ?? anchor.status;
   }
@@ -77,7 +78,6 @@ window.JevUI = (() => {
     merchant.hidden = !source.length;
     merchant.textContent = source.join(" · ");
     payment.append(node("p", "Requested reimbursement", "supporting"), amount(claim.requested_reimbursement ?? claim.evidence.requested_reimbursement), badge(claim.anchor));
-    if (claim.anchor.status === "PROCESSABLE") payment.append(node("p", "No payment made", "supporting"));
     selectedClaimDescription = [
       claim.evidence.invoice_item_name,
       category(claim.reimbursement_category),
@@ -97,7 +97,8 @@ window.JevUI = (() => {
     if (claim.submitted_at) invoice.append(node("p", `Submitted ${dateLabel(claim.submitted_at.slice(0, 10))}`, "submitted-date"));
     const next = node("aside");
     const outcome = node("div", undefined, "notice");
-    outcome.append(node("h2", claim.anchor.status === "PROCESSABLE" ? "Final checks passed" : status(claim.anchor)), node("p", claim.message ?? status(claim.anchor)));
+    outcome.append(node("h2", claim.anchor.status === "PROCESSABLE" ? "Claim is eligible for processing." : status(claim.anchor)),
+      node("p", claim.anchor.status === "PROCESSABLE" ? paymentMessage : claim.message ?? status(claim.anchor)));
     next.append(outcome);
     if (claim.anchor.status === null || claim.reason_code === "REVISION_ADMITTED_PENDING_EVALUATION") {
       next.append(node("p", "No completed decision recorded. No automatic background completion is promised.", "notice"));
@@ -111,7 +112,10 @@ window.JevUI = (() => {
       if (context.obligation) return node("p", context.obligation.question_text || "This claim needs a response. Review the required action.", "notice");
       return node("p", actionsAvailable ? "Review the actions available for this claim." : "No employee action is currently available.");
     };
-    next.append(nextStep(), actionLink("Review actions →", () => setTab("actions", true)), actionLink("Understand this decision →", () => showView("decision-explorer")));
+    next.append(nextStep());
+    const responseLabel = window.JevCommandUI?.responseLabel(claim);
+    if (responseLabel) next.append(actionLink(responseLabel, () => window.JevCommandUI.openClaimRevision(), "primary"));
+    next.append(actionLink("Review actions →", () => setTab("actions", true)), actionLink("Understand this decision →", () => showView("decision-explorer")));
     layout.append(invoice, next); panel.replaceChildren(layout);
     const record = technical(panel, "Claim identifiers & saved evidence");
     values(record, [["Claim ID", claim.anchor.claim_id], ["Revision ID", claim.anchor.revision_id], ["Status code", claim.anchor.status], ["Reason", claim.reason_code], ["Submitted", claim.submitted_at], ["Original submission date", claim.original_submission_date], ["Evidence version", claim.anchor.evidence_version], ["State version", claim.anchor.state_version], ["Evidence support", claim.evidence_support]]);
@@ -127,11 +131,9 @@ window.JevUI = (() => {
     }
     const actionContext = byId("action-context");
     actionContext.replaceChildren(nextStep());
-    if (claim.actions.some(action => action.available && action.requires_candidate_validation)) actionContext.append(node("p", "Some actions require the revised evidence to be checked when you submit."));
     const actions = node("ul");
     for (const action of claim.actions) actions.append(node("li", `${action.action}: ${action.available ? "Available" : "Unavailable"}${action.reason_code ? ` · ${action.reason_code}` : ""}${action.requires_candidate_validation ? " · Candidate validation required" : ""}`));
     actionsRecord.append(actions);
-    byId("retry-description").textContent = claim.technical_retry ? `Recorded check: ${claim.technical_retry.question_kind}` : "No named failure available.";
     if (claim.technical_retry) {
       values(actionsRecord, Object.entries(claim.technical_retry).filter(([name]) => name !== "target").map(([key, value]) => [key.replaceAll("_", " "), value]));
       values(actionsRecord, Object.entries(claim.technical_retry.target ?? {}).map(([key, value]) => [`Retry target ${key.replaceAll("_", " ")}`, value]));
@@ -212,7 +214,7 @@ window.JevUI = (() => {
     }
     table.append(body); wrap.append(table); saved.append(wrap);
   }
-  async function read(panelName, key, path, render) {
+  async function read(panelName, key, path, render, onSettled) {
     const panel = byId(`${panelName}-body`);
     const current = gate.begin(panelName, key);
     message(panel, "Loading…");
@@ -229,15 +231,23 @@ window.JevUI = (() => {
         if (panelName === "decision-details") message(byId("claim-decision-body"), text, "error");
       }
     } finally {
-      if (current()) panel.setAttribute("aria-busy", "false");
+      if (current()) {
+        panel.setAttribute("aria-busy", "false");
+        onSettled?.();
+      }
     }
+  }
+  let historyRequested = false;
+  function requestHistory() {
+    if (historyRequested || !state.claim || !window.JevHistory) return;
+    historyRequested = true;
+    read("history", state.claim, `/api/claims/${encodeURIComponent(state.claim)}/history`, window.JevHistory.history);
   }
   function clear() {
     window.JevCommandUI?.setClaim(null);
     updateClaimBanner(null);
     byId("action-context").replaceChildren();
     byId("action-evidence").replaceChildren();
-    byId("retry-description").textContent = "";
     byId("claims-count").textContent = "";
     byId("claims-title").textContent = state.employee ? `Claims for ${state.employee}` : "Claims";
     selectedRowButton = null;
@@ -275,8 +285,8 @@ window.JevUI = (() => {
         if (!overview) row.append(node("td", groupAmount(claim.invoice_item_amount), "numeric"));
         row.append(node("td", groupAmount(claim.requested_reimbursement), "numeric"));
         const statusCell = node("td"); statusCell.append(badge(claim.anchor));
-        if (claim.anchor.status === "PROCESSABLE") statusCell.append(node("small", "No payment made"));
-        if (typeof claim.message === "string" && claim.message.trim()) {
+        if (claim.anchor.status === "PROCESSABLE") statusCell.append(node("small", paymentMessage));
+        else if (typeof claim.message === "string" && claim.message.trim()) {
           const serverMessage = node("details", undefined, "claim-list-message");
           serverMessage.append(node("summary", "Claim message"), node("p", claim.message));
           statusCell.append(serverMessage);
@@ -310,29 +320,35 @@ window.JevUI = (() => {
   }
   function refresh(onCurrentClaim) {
     gate.invalidate(); clear();
+    historyRequested = false;
     if (!state.employee) return;
     const employee = encodeURIComponent(state.employee);
+    let decisionPending = Boolean(state.claim && window.JevHistory);
     read("claims", `${state.employee}:${state.offset}`, `/api/claims?employee_id=${employee}&limit=50&offset=${state.offset}`, renderClaims);
     if (state.claim) read("current", state.claim, `/api/claims/${encodeURIComponent(state.claim)}`, (panel, claim) => {
       renderCurrent(panel, claim);
       window.JevCommandUI?.setClaim(claim);
+      if (decisionPending) {
+        window.JevHistory.decisionPreview(byId("claim-decision-body"), claim);
+        window.JevHistory.decisionPreview(byId("decision-details-body"), claim);
+      }
       if (activeView === "claim-detail" && typeof onCurrentClaim === "function") onCurrentClaim(claim);
     });
-    if (state.claim && window.JevHistory) {
-      read("history", state.claim, `/api/claims/${encodeURIComponent(state.claim)}/history`, window.JevHistory.history);
-      message(byId("claim-decision-body"), "Loading…");
+    if (decisionPending) {
+      message(byId("claim-decision-body"), "Loading decision…");
       read("decision-details", state.claim, `/api/claims/${encodeURIComponent(state.claim)}/decision-details`, (panel, data) => {
         window.JevHistory.decisionDetails(panel, data);
         window.JevHistory.decisionSummary(byId("claim-decision-body"), data);
-      });
+      }, () => { decisionPending = false; });
     }
+    if (activeTab === "history") requestHistory();
     if (state.date) read("allowances", `${state.employee}:${state.date}`, `/api/allowances?employee_id=${employee}&invoice_date=${encodeURIComponent(state.date)}`, (panel, data) => {
       renderAllowances(panel, data);
       renderAllowances(byId("overview-allowances"), data, true);
     });
     else { message(byId("allowances-body"), "Choose an invoice date to view allowances."); message(byId("overview-allowances"), "Choose an invoice date to view allowances."); }
   }
-  function openClaimAction({ claim_id, employee_id }, onCurrentClaim) {
+  function openClaim({ claim_id, employee_id }, onCurrentClaim) {
     if (state.employee !== employee_id) {
       state.employee = employee_id;
       state.offset = 0;
@@ -340,12 +356,14 @@ window.JevUI = (() => {
       byId("employee-current").textContent = employee_id;
     }
     state.claim = claim_id;
-    setTab("actions");
+    setTab(onCurrentClaim ? "actions" : "summary");
     showView("claim-detail");
     refresh(onCurrentClaim);
   }
   const tabs = ["summary", "history", "actions", "decision"];
+  let activeTab = "summary";
   function setTab(name, focus = false) {
+    activeTab = name;
     for (const key of tabs) {
       const tab = byId(`tab-${key}`);
       const selected = name === key;
@@ -353,12 +371,26 @@ window.JevUI = (() => {
       tab.tabIndex = selected ? 0 : -1;
       byId(`panel-${key}`).hidden = !selected;
     }
+    if (name === "history") requestHistory();
     if (focus) byId(`tab-${name}`).focus();
   }
   const views = { overview: ["Overview"], "new-claim": ["New claim", "Enter one invoice item."], "my-claims": ["My claims"], "claim-detail": ["Selected claim"], allowances: ["Allowances"], "decision-explorer": ["Decision Explorer"] };
   let activeView = null, menuOpen = false, selectedRowButton = null, selectedClaimDescription = "";
+  let revisingClaim = false;
+  function viewTitle(name) { return name === "new-claim" && revisingClaim ? "Revise claim" : views[name][0]; }
+  function setClaimFormMode(revising) {
+    if (revisingClaim === revising) return;
+    revisingClaim = revising;
+    byId("nav-claim-form-label").textContent = viewTitle("new-claim");
+    byId("overview-new").textContent = revising ? "Resume revision" : "+ New claim";
+    if (activeView === "new-claim") {
+      byId("workspace-title").textContent = viewTitle(activeView);
+      updateDescription();
+    }
+  }
   function updateDescription() {
-    const description = activeView === "decision-explorer" ? selectedClaimDescription : views[activeView]?.[1];
+    const description = activeView === "decision-explorer" ? selectedClaimDescription
+      : activeView === "new-claim" && revisingClaim ? "Update an existing claim." : views[activeView]?.[1];
     byId("workspace-description").textContent = description ?? "";
     byId("workspace-description").hidden = !description;
   }
@@ -382,13 +414,13 @@ window.JevUI = (() => {
       byId(`view-${key}`).hidden = key !== name;
       if (key !== "claim-detail") byId(`nav-${key}`).setAttribute("aria-current", key === name || (key === "my-claims" && name === "claim-detail") ? "page" : "false");
     }
-    byId("workspace-title").textContent = views[name][0];
+    byId("workspace-title").textContent = viewTitle(name);
     updateDescription();
     updateViewControls();
     const dateControl = byId("allowance-date-control"); dateControl.hidden = !["overview", "allowances"].includes(name);
     byId(name === "allowances" ? "allowances-date-host" : "overview-date-host").append(dateControl);
     menuOpen = false; byId("sidebar").className = "sidebar"; byId("menu-toggle").setAttribute("aria-expanded", "false");
-    byId("view-announcement").textContent = `${views[name][0]} view`;
+    byId("view-announcement").textContent = `${viewTitle(name)} view`;
     if (updateHash && window.location && window.location.hash !== `#${name}`) window.location.hash = name;
     if (focus) {
       byId(name === "claim-detail" ? "current-title" : "workspace-title").focus();
@@ -449,6 +481,6 @@ window.JevUI = (() => {
     byId("invoice-date").addEventListener("input", () => { state.date = byId("invoice-date").value; refresh(); });
     byId("refresh").addEventListener("click", refresh);
   }
-  return { start, renderCurrent, renderAllowances, showView, openClaimAction, category, status };
+  return { start, renderCurrent, renderAllowances, showView, openClaim, setClaimFormMode, category, status, paymentMessage };
 })();
 window.JevUI.start();

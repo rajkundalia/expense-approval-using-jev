@@ -29,9 +29,9 @@ test('Decision Details keeps current authority separate from historical interpre
   ui.window.JevHistory.decisionDetails(ui.el('decision-details-body'), data);
   const panel = ui.el('decision-details-body'); const text = panel.textContent;
   for (const expected of ['Current state producer', 'Current decision', 'Retained semantic reference', 'POLICY_RESTRICTION', 'HISTORICAL_EVIDENCE', 'HISTORICAL_STATE', '0.70000000000000001', '0.7300000000000000001', 'saved-model', 'saved-interpreter', 'min confidence', 'min probability margin', 'confidence passes', 'margin passes', 'reliable', '1.7', '0.8', disclaimer]) assert.ok(text.includes(expected), expected);
-  const tables = panel.find('table'); assert.equal(tables.length, 3);
+  const tables = panel.find('table'); assert.equal(tables.length, 4);
   for (const kind of ['J1', 'J2']) for (const [name, probability] of Object.entries(choice(kind).choice.probabilities)) assert.ok(text.includes(name) && text.includes(probability));
-  assert.match(text, /never override the critical decision/); assert.equal(panel.find('script').length, 0); assert.equal(panel.find('b').length, 0);
+  assert.match(text, /J3 and J4 do not change the claim decision/); assert.equal(panel.find('script').length, 0); assert.equal(panel.find('b').length, 0);
 });
 
 test('History retains failed typed captures, API collection order and independent execution completion', () => {
@@ -78,11 +78,13 @@ async function select(ui, id = 'a') {
 }
 test('new panels load, clear selections immediately and reject stale successes and errors', async () => {
   const ui = uiSetup(); await select(ui);
+  ui.el('tab-history').fire('click');
   const oldHistory = ui.calls.find(call => call.url === '/api/claims/a/history'); const oldDetails = ui.calls.find(call => call.url === '/api/claims/a/decision-details');
   assert.match(ui.el('history-body').textContent, /Loading/); assert.match(ui.el('decision-details-body').textContent, /Loading/);
   ui.employee('second employee');
   respond(ui.calls.at(-1), { items: [{ ...claim('b'), requested_reimbursement: '1000.00' }], offset: 0, next_offset: null }); await flush();
   ui.el('claims-body').find('button')[0].fire('click');
+  ui.el('tab-history').fire('click');
   respond(ui.calls.find(call => call.url === '/api/claims/b/history'), historyData('b'));
   respond(ui.calls.find(call => call.url === '/api/claims/b/decision-details'), detailsData('b')); await flush();
   respond(oldHistory, { ...historyData('a'), revisions: [{ submitted_at: 'old', action: 'OLD_A', disposition: 'ACCEPTED' }] }); oldDetails.reject(new Error('old details failed')); await flush();
@@ -93,9 +95,11 @@ test('new panels load, clear selections immediately and reject stale successes a
 
 test('newer refresh errors replace loading while older same-selection results stay ignored', async () => {
   const ui = uiSetup(); await select(ui);
+  ui.el('tab-history').fire('click');
   const oldHistory = ui.calls.find(call => call.url.endsWith('/history'));
   ui.el('refresh').fire('click');
-  const latestDetails = ui.calls.at(-1); const latestHistory = ui.calls.at(-2);
+  const latestDetails = ui.calls.filter(call => call.url.endsWith('/decision-details')).at(-1);
+  const latestHistory = ui.calls.filter(call => call.url.endsWith('/history')).at(-1);
   respond(latestHistory, { error: { message: 'history unavailable' } }, 500); latestDetails.reject(new Error('details unavailable')); await flush();
   respond(oldHistory, historyData('obsolete')); await flush();
   assert.match(ui.el('history-body').textContent, /Read failed: history unavailable/); assert.match(ui.el('decision-details-body').textContent, /Read failed: details unavailable/);
@@ -103,6 +107,7 @@ test('newer refresh errors replace loading while older same-selection results st
 
 test('post-command history refresh failures preserve receipts, retained identities and dirty drafts', async () => {
   const ui = uiSetup(); await select(ui);
+  ui.el('tab-history').fire('click');
   const current = claim('a'); respond(ui.calls.find(call => call.url === '/api/claims/a'), current); await flush();
   ui.el('edit-selected').fire('click'); ui.el('claim-employee_justification').value = 'dirty revision draft';
   ui.el('cancel-claim').fire('click'); const post = ui.calls.at(-1); const request = JSON.parse(post.options.body);
@@ -149,4 +154,91 @@ test('probability meters are visual only and preserve exact labels, order and co
   assert.ok(panel.textContent.includes('<svg onload=evil()>'));
   assert.match(panel.textContent, /J2 evidence & provenance/);
   assert.match(panel.textContent, /No J3 assessment recorded/); assert.match(panel.textContent, /No J4 assessment recorded/);
+});
+
+test('Explorer shows all checks and highlights the ones used in the decision', () => {
+  const ui = uiSetup(); const data = detailsData();
+  const earlier = choice('J1'); earlier.choice.chosen_label = 'INSUFFICIENT_INFORMATION';
+  const later = choice('J1'); later.evaluation_id = 'matching-category'; later.choice.chosen_label = 'MOBILE_BILL'; later.attribution = 'HISTORICAL_STATE';
+  const unclear = choice('J2'); unclear.choice.chosen_label = 'UNCLEAR';
+  const supported = choice('J2'); supported.evaluation_id = 'supported-purpose'; supported.choice.chosen_label = 'SUPPORTED';
+  supported.input_anchor = { ...supported.input_anchor, revision_id: 'accepted-answer', evidence_version: 2 };
+  data.evaluations = [earlier, unclear, later, supported];
+  data.operations = [
+    { ...operation('category-match', 'HANDOFF'), kind: 'J1_OUTCOME_APPLICATION_RECORDED', evaluation_id: later.evaluation_id, reason_code: 'J1_MATCHING_COVERED_CATEGORY' },
+    { ...operation('clarification-request', 'APPLIED'), kind: 'J2_OUTCOME_APPLICATION_RECORDED', evaluation_id: unclear.evaluation_id, after: { status: 'NEED_INFO' } },
+    { ...operation('purpose-supported', 'HANDOFF'), kind: 'J2_OUTCOME_APPLICATION_RECORDED', evaluation_id: supported.evaluation_id, reason_code: 'J2_SUPPORTED' },
+  ];
+  data.current_anchor.status = 'PROCESSABLE';
+  data.current_reason_code = 'FINAL_CHECKS_PASSED';
+  data.current_decision = { ...operation('final', 'PROCESSABLE'), selected_j1_evaluation_id: later.evaluation_id, j2_evaluation_id: supported.evaluation_id };
+  data.diagnostics = [
+    { ...diagnostic('J3', 'FINDING'), evaluation_id: 'j3-first', probability: '0.62' },
+    { ...diagnostic('J3', 'FINDING', 'CURRENT'), evaluation_id: 'j3-second' },
+    { ...diagnostic('J3', 'ABSENT'), evaluation_id: null },
+    {
+      ...diagnostic('J4', 'FINDING'), evaluation_id: 'j4-first',
+      provenance: { question_text: '<b>Exact earlier question?</b>', accepted_anchor: supported.input_anchor },
+      evidence: { employee_justification: 'I visited a client site.' },
+    },
+  ];
+  const panel = ui.el('decision-details-body');
+  ui.window.JevHistory.decisionDetails(panel, data);
+  assert.match(panel.children[0].textContent, /Eligible for processing This will be sent for payment\. What changed after you answered The category check matched Mobile bill\. .*After you answered, the purpose check passed\. No further action is needed\./);
+  const [category, purpose, j3, j4] = panel.find('article');
+  const [firstCheck, secondCheck] = category.children.find(child => child.tag === 'ol').children;
+  assert.match(firstCheck.textContent, /^Check 1 Insufficient information Technical details/);
+  assert.match(secondCheck.textContent, /^Check 2 Mobile bill Passed Matched the selected category\. Used in the current decision\./);
+  const [firstPurpose, secondPurpose] = purpose.children.find(child => child.tag === 'ol').children;
+  assert.match(firstPurpose.textContent, /^Check 1 Unclear More information was requested\./);
+  assert.match(secondPurpose.textContent, /^Check 2 Purpose supported Passed/);
+  assert.equal(secondCheck.className, 'check-used');
+  assert.equal(secondPurpose.className, 'check-used');
+  const [firstDiagnostic, secondDiagnostic, absentDiagnostic] = j3.children.filter(child => child.className === 'explorer-diagnostic');
+  assert.match(firstDiagnostic.textContent, /^Check 1 62% policy support/);
+  assert.match(secondDiagnostic.textContent, /^Check 2 · Current claim details 73% policy support/);
+  assert.doesNotMatch(absentDiagnostic.textContent, /Check 3/);
+  assert.match(j4.textContent, /Clarification answer.*Fully answered · 1.7 out of 2/);
+  const rubric = j4.find('table')[0].textContent;
+  assert.match(rubric, /0 · Didn’t address the question.*10%.*1 · Partly answered.*10%.*2 · Fully answered.*80%/);
+  const question = j4.find('details').find(item => item.children[0]?.textContent === 'Question and answer');
+  const technical = j4.find('details').find(item => item.children[0]?.textContent === 'Technical details');
+  assert.equal(question.open, undefined);
+  assert.match(question.textContent, /No written feedback was recorded/);
+  assert.equal(technical.find('table').length, 1);
+  assert.equal(question.find('dl')[0].textContent, 'Clarification question <b>Exact earlier question?</b> Employee’s answer I visited a client site.');
+  assert.equal(j4.find('b').length, 0);
+  assert.equal(category.find('details').filter(item => item.children[0]?.textContent === 'Technical details').length, 2);
+  assert.equal(category.find('table').length, 2);
+  data.diagnostics.at(-1).provenance.accepted_anchor = { ...supported.input_anchor, evidence_version: 1 };
+  data.evaluations.push({ ...earlier, evaluation_id: "later-unapplied-check" });
+  ui.window.JevHistory.decisionDetails(panel, data);
+  assert.doesNotMatch(panel.children[0].textContent, /What changed after you answered/);
+  const updatedCategory = panel.find('article')[0];
+  const updatedChecks = updatedCategory.children.find(child => child.tag === 'ol').children;
+  assert.match(updatedChecks[1].textContent, /^Check 2 Mobile bill Passed/);
+  assert.equal(updatedChecks[1].className, 'check-used');
+  assert.match(updatedChecks[2].textContent, /^Check 3/);
+});
+
+test('Decision shows claim status while details load and defers History until opened', async () => {
+  const ui = uiSetup(); await select(ui);
+  const getHistoryCalls = () => ui.calls.filter(call => call.url.endsWith('/history'));
+  const details = ui.calls.find(call => call.url.endsWith('/decision-details'));
+  assert.ok(details);
+  assert.equal(getHistoryCalls().length, 0);
+
+  ui.el('tab-decision').fire('click');
+  const current = claim('a'); current.anchor.status = 'PROCESSABLE';
+  respond(ui.calls.find(call => call.url === '/api/claims/a'), current);
+  await flush();
+  assert.match(ui.el('claim-decision-body').textContent, /Eligible for processing.*Loading check details/);
+  assert.match(ui.el('decision-details-body').textContent, /Eligible for processing.*Loading check details/);
+
+  respond(details, detailsData('a')); await flush();
+  assert.doesNotMatch(ui.el('claim-decision-body').textContent, /Loading check details/);
+  ui.el('tab-history').fire('click');
+  ui.el('tab-decision').fire('click');
+  ui.el('tab-history').fire('click');
+  assert.equal(getHistoryCalls().length, 1);
 });

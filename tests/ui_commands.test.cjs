@@ -219,11 +219,12 @@ for (const [field, replacement] of [['evidence_version', 2], ['state_version', 3
     original.anchor[field] = replacement;
     ui.window.JevCommandUI.setClaim(original);
     assert.equal(ui.el('submit-evidence').disabled, true);
-    assert.match(ui.el('form-mode').textContent, /claim changed|another claim/);
+    assert.equal(ui.el('workspace-title').textContent, 'Revise claim');
+    assert.match(ui.el('revision-status').textContent, /Your edits are still here/);
     assert.equal(ui.el('revision-target').textContent, boundTarget);
     assert.equal(ui.el('claim-employee_justification').value, 'dirty evidence from original anchor');
     ui.el('claim-form').fire('submit'); await flush();
-    assert.equal(ui.calls.length, 0); assert.match(ui.el('form-feedback').textContent, /review and reload/);
+    assert.equal(ui.calls.length, 0); assert.match(ui.el('form-feedback').textContent, /View the latest claim/);
     ui.window.JevCommandUI.setClaim(null);
     assert.equal(ui.el('revision-target').textContent, boundTarget);
     ui.window.JevCommandUI.setClaim(claim('elsewhere'));
@@ -284,12 +285,32 @@ test('only confirmed explicit evidence reload establishes a new revision binding
   assert.equal(ui.el('submit-evidence').disabled, true);
   ui.window.confirm = () => true; ui.el('edit-selected').fire('click');
   assert.equal(ui.el('claim-employee_justification').value, 'new server evidence');
-  assert.equal(ui.el('revision-action').value, '');
-  ui.el('revision-action').value = 'SEMANTIC_RESPONSE'; ui.el('revision-action').fire('change');
+  assert.equal(ui.el('revision-action').value, 'SEMANTIC_RESPONSE');
   assert.equal(ui.el('submit-evidence').disabled, false);
   ui.el('claim-form').fire('submit'); const request = JSON.parse(ui.calls[0].options.body);
   assert.deepEqual(request.target, latest.anchor); assert.equal(request.raw_input.employee_justification, 'new server evidence');
   respond(ui.calls[0], bodyFor({ kind: 'revision', body: request })); await flush();
+});
+
+test('claim actions prioritize the clarification and show retry only for an available failed check', () => {
+  const ui = setup(true);
+  const current = { ...claim(), technical_retry: null };
+  ui.window.JevCommandUI.setClaim(current);
+  assert.equal(ui.el('edit-selected').textContent, 'Answer question');
+  assert.equal(ui.el('invoice-issue-action').hidden, false);
+  assert.equal(ui.el('retry-action').hidden, true);
+  ui.el('edit-selected').fire('click');
+  assert.equal(ui.el('revision-action').value, 'SEMANTIC_RESPONSE');
+  assert.equal(ui.document.activeElement, ui.el('claim-employee_justification'));
+
+  const failed = claim();
+  failed.context.obligation = null;
+  failed.actions = failed.actions.filter(action => action.action === 'TECHNICAL_RETRY');
+  ui.window.JevCommandUI.setClaim(failed);
+  assert.equal(ui.el('claim-edit-action').hidden, true);
+  assert.equal(ui.el('invoice-issue-action').hidden, true);
+  assert.equal(ui.el('retry-action').hidden, false);
+  assert.match(ui.el('retry-description').textContent, /reimbursement purpose check couldn’t finish/);
 });
 
 test('latest rollback never erases prior ambiguous persistence or claims a global rollback', async () => {
@@ -346,7 +367,8 @@ test('navigation preserves revision mode, exact command identities and unresolve
   ui.el('edit-selected').fire('click'); ui.el('revision-action').value = 'SEMANTIC_RESPONSE'; ui.el('revision-action').fire('change');
   ui.el('claim-employee_justification').value = 'dirty response';
   for (const name of ['overview', 'my-claims', 'allowances', 'decision-explorer', 'new-claim']) ui.el(`nav-${name}`).fire('click');
-  assert.match(ui.el('form-mode').textContent, /Revision draft/);
+  assert.equal(ui.el('workspace-title').textContent, 'Revise claim');
+  assert.equal(ui.el('nav-claim-form-label').textContent, 'Revise claim');
   assert.equal(ui.el('revision-action').value, 'SEMANTIC_RESPONSE');
   assert.equal(ui.el('claim-employee_justification').value, 'dirty response');
   ui.el('claim-form').fire('submit'); const request = ui.calls[0];
@@ -361,6 +383,26 @@ test('navigation preserves revision mode, exact command identities and unresolve
   assert.equal(ui.calls.length, 1);
   ui.el('resubmit-command').fire('click'); assert.equal(ui.calls[1].options.body, request.options.body);
   assert.equal(ui.calls[1].url, request.url);
+});
+
+test('the stale revision opens the original claim without replacing draft entries', () => {
+  const ui = setup(true);
+  const original = claim('original');
+  ui.window.JevCommandUI.setClaim(original);
+  ui.el('edit-selected').fire('click');
+  assert.match(ui.el('revision-subject').textContent, /Running shoes.*Invoice 001/);
+  assert.equal(ui.el('open-latest-claim').hidden, true);
+  ui.el('claim-employee_justification').value = 'My draft answer';
+  ui.window.JevCommandUI.setClaim(claim('other'));
+  assert.equal(ui.el('open-latest-claim').hidden, false);
+  ui.el('open-latest-claim').fire('click');
+  assert.equal(ui.el('view-claim-detail').hidden, false);
+  assert.equal(ui.el('panel-summary').hidden, false);
+  assert.ok(ui.calls.some(call => call.url === '/api/claims/original'));
+  assert.equal(ui.el('claim-employee_justification').value, 'My draft answer');
+  ui.el('nav-new-claim').fire('click');
+  ui.el('new-claim').fire('click');
+  assert.equal(ui.el('workspace-title').textContent, 'New claim');
 });
 
 test('friendly receipts never promote admission, replay, incomplete or uncertain results to processing', () => {

@@ -34,11 +34,15 @@ function respond(call, body, ok = true) { call.resolve({ ok, json: async () => b
 const summary = (id, status = null) => ({ anchor: { claim_id: id, status }, requested_reimbursement: '1000000000000000.01', message: '<img src=x onerror=alert(1)>' });
 const page = (items, offset = 0, next_offset = null) => ({ items, offset, next_offset });
 
-test('both claims tables disclose the exact projected message without fetching other records', async () => {
+test('both claims tables show payment wording and disclose other messages without extra reads', async () => {
   const ui = setup();
   ui.employee('employee');
   const message = 'Attempted revision INR 3500.010 exceeded saved INR -0.01 for BROADBAND (MONTHLY 2026-09). <b>Accepted evidence preserved.</b>';
-  respond(ui.calls[0], page([{ ...summary('claim-with-message', 'POLICY_RESTRICTION'), message }, { ...summary('claim-without-message'), message: ' ' }]));
+  respond(ui.calls[0], page([
+    { ...summary('claim-with-message', 'POLICY_RESTRICTION'), message },
+    { ...summary('claim-without-message'), message: ' ' },
+    { ...summary('eligible-claim', 'PROCESSABLE'), message: 'Eligible for processing; this demo has not made a payment.' },
+  ]));
   await flush();
   for (const id of ['claims-body', 'overview-claims']) {
     const panel = ui.el(id);
@@ -47,6 +51,8 @@ test('both claims tables disclose the exact projected message without fetching o
     assert.equal(disclosure.find('summary')[0].textContent, 'Claim message');
     assert.equal(disclosure.find('p')[0].textContent, message);
     assert.equal(disclosure.find('b').length, 0);
+    assert.match(panel.textContent, /This will be sent for payment\./);
+    assert.doesNotMatch(panel.textContent, /has not made a payment/);
   }
   assert.equal(ui.calls.length, 1);
 });
@@ -152,7 +158,8 @@ test('switching claims rejects the older success and terminal details stay read-
   const details = (id, status) => ({ ...summary(id, status), evidence: {}, counters: {}, context: {}, actions: [{ action: 'CANCELLATION', available: false, reason_code: 'STATE_NOT_EDITABLE' }] });
   respond(latest, details('b', 'PROCESSABLE')); await flush();
   respond(old, details('a', 'CANCELLED')); await flush();
-  assert.match(ui.el('claim-payment').textContent, /Eligible for processing.*No payment made/);
+  assert.match(ui.el('claim-payment').textContent, /Eligible for processing/);
+  assert.match(ui.el('current-body').textContent, /This will be sent for payment\./);
   assert.match(ui.el('action-evidence').textContent, /CANCELLATION: Unavailable/);
   assert.doesNotMatch(ui.el('current-body').textContent, /CANCELLED/);
 });
