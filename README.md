@@ -46,6 +46,24 @@ Caps apply per employee and category and reset by **invoice** calendar year or m
 
 J1 and J2 are **Choice** questions whose interpreted results feed Python’s routing rules. J3 and J4 are diagnostics. Each assessment is tied to the evidence it evaluated.
 
+```mermaid
+flowchart TD
+    Check["Python · Validate claim and check allowance"]
+    J1["J1 · Classify item or reuse a valid match"]
+    J2["J2 · Assess reimbursement purpose"]
+    Decide["Python · Apply policy, decide status and record allowance use"]
+    J3["J3 · Advisory policy support"]
+    J4["J4 · Advisory answer completeness"]
+
+    Check -->|"If prechecks pass"| J1
+    Check -->|"If prechecks stop the claim"| Decide
+    J1 -->|"Reliable category match"| J2
+    J1 -->|"Otherwise"| Decide
+    J2 --> Decide
+    Decide -.->|"Qualifying outcome after both Choice assessments"| J3
+    Check -.->|"Accepted clarification response only"| J4
+```
+
 ### J1 — Choice · Invoice item classification
 
 J1 classifies the named invoice item or service from the candidate definitions. Python compares a covered label with the employee’s selected category. The selected category and the employee’s purpose do not drive the classification.
