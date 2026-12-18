@@ -17,11 +17,11 @@ FFmpeg applied a 1.7:1 RMS compressor with a −20 dBFS threshold, soft knee, 8 
 - Measured each complete audio stream with FFmpeg's EBU R128 loudness and true-peak meter. Both v02 outputs had a measured sample peak of −1.6 dBFS and zero full-scale samples.
 - The mastered WAV retained the original duration. Waveform comparison found zero sample offset at 48 kHz in all 74 speech windows, in both the WAV and decoded AAC. The 14,661 AAC packet timestamps and durations matched v01.
 - All 7,238 encoded video packet payloads and their timestamps matched v01 and the accepted silent source. The v02 video decoded end to end.
-- The same captions and [timestamped script](JEV_showcase_narration_v01.md) serve both editions. The [planned Release assets](../VIDEO_INDEX.md#mastered-narrated-edition-v02) include the WebVTT and SRT sidecars under the v02 name. Both subtitle checksums matched the accepted v01 record.
+- The same captions and [timestamped script](JEV_showcase_narration_v01.md) serve both editions. The [Release assets](../VIDEO_INDEX.md#mastered-narrated-edition-v02) include the WebVTT and SRT sidecars under the v02 name. Both subtitle checksums matched the accepted v01 record.
 
 | v02 file | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `JEV_showcase_narrated_v02.mp4` | 27,611,792 | `3368eb6c1322aa15e3a9cd939b4d17d69a46b50f3fc221898f68dcf064adbc43` |
 | `JEV_showcase_narration_v02.wav` | 45,032,646 | `283623591f7ef47af2a5c44e695319182a41e8be0d5fafe645e30c01dc55535a` |
 
-Mastering and verification ran locally using the existing audio. The v01 checksum record and the v02 mastered WAV are preserved. Mastering used zero additional JEV provider calls. The [planned GitHub Release](../VIDEO_INDEX.md#mastered-narrated-edition-v02) is pending publication and remote verification.
+Mastering and verification ran locally using the existing audio. The v01 checksum record and the v02 mastered WAV are preserved. Mastering used zero additional JEV provider calls. The mastered showcase is published in [GitHub Release jev-evaluation-v1](https://github.com/rajkundalia/expense-approval-using-jev/releases/tag/jev-evaluation-v1). The MP4 and both caption download links were verified.

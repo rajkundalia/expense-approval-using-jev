@@ -1,6 +1,6 @@
 # Evaluation progress
 
-Phases 0–7 are independently approved and formally closed. The mastered narrated showcase passed independent technical review. Phase 8 preservation and controlled cleanup are complete. The publication set awaits final independent review, and GitHub publication remains pending.
+Phases 0–7 are independently approved and formally closed. The mastered narrated showcase passed independent technical review. Phase 8 preservation, controlled cleanup and publication are complete. [GitHub Release jev-evaluation-v1](https://github.com/rajkundalia/expense-approval-using-jev/releases/tag/jev-evaluation-v1) passed independent review.
 
 **15 scenarios · 23 formal action observations · 14 persisted claims · 18 evidence revisions · 42 / 50 provider attempts · 8 contingencies unused · 16 raw scenario recordings**
 
@@ -30,4 +30,4 @@ Phase 6 rendered 15 silent, captioned 1080p H.264 videos from the accepted evide
 
 Phase 7 rendered eight thematic videos and the consolidated showcase with matching captions using zero provider attempts. See the [Phase 7 exports](VIDEO_INDEX.md#finished-thematic-videos-and-showcase).
 
-The mastered narrated showcase preserves the accepted picture and speech timing. The [Release manifest](RELEASE_MANIFEST.json) records 51 approved assets. Phase 8 prepared the publication documents and verified the retained evidence and media with zero new provider attempts.
+The mastered narrated showcase preserves the accepted picture and speech timing. The [Release manifest](RELEASE_MANIFEST.json) records 51 approved assets. Phase 8 verified the retained evidence and published all 51 assets. Asset names, sizes and SHA-256 hashes matched the manifest, and all 51 public download links were verified. Phase 8 used zero new provider attempts.

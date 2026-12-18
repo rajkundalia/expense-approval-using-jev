@@ -1,6 +1,6 @@
 # Phase 6 individual video production report
 
-All 15 individual videos were rendered, verified locally and independently approved. Phase 6 is closed. GitHub publication is pending.
+All 15 individual videos were rendered, verified locally and independently approved. Phase 6 is closed. The individual videos and captions are published in [GitHub Release jev-evaluation-v1](https://github.com/rajkundalia/expense-approval-using-jev/releases/tag/jev-evaluation-v1).
 
 Accepted application baseline `5f246d963c7fc23ff2ef809fda50df1b3a79692a`. Editing used the existing 16 approved scenario recordings, genuine checkpoint screenshots, sanitized observations, local D15 endpoint receipts and consolidated report. Phase 6 made zero claim submissions or provider calls. Cumulative accounting stays at **42/50**, with all eight contingency attempts unused.
 

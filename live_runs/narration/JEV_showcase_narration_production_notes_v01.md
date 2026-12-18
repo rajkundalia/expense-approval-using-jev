@@ -1,6 +1,6 @@
 # Narrated showcase v01 production notes
 
-**Historical production record.** The independently reviewed mastered v02 is the planned Release edition. The v01 MP4 and WAV below identify historical files by checksum. The 05:12.726 narrated edition carries the accepted silent picture, visual annotations and burned-in captions. The 1920 × 1080 H.264 video was stream-copied. It has one English mono AAC track at 48 kHz and 128 kbps. The separate mono WAV master is 24 kHz, 16-bit PCM. The narration is voice only.
+**Historical production record.** The independently reviewed mastered v02 is published in [GitHub Release jev-evaluation-v1](https://github.com/rajkundalia/expense-approval-using-jev/releases/tag/jev-evaluation-v1). The v01 MP4 and WAV below identify historical files by checksum. The 05:12.726 narrated edition carries the accepted silent picture, visual annotations and burned-in captions. The 1920 × 1080 H.264 video was stream-copied. It has one English mono AAC track at 48 kHz and 128 kbps. The separate mono WAV master is 24 kHz, 16-bit PCM. The narration is voice only.
 
 ## Voice and editing
 

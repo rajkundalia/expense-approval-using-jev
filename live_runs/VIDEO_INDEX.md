@@ -1,12 +1,12 @@
 # Video narratives and source index
 
-The silent evaluation set contains **15 individual videos, eight thematic cuts and one showcase**, using 16 accepted raw scenario recordings. The Phase 6 and Phase 7 exports are independently approved and closed. The independently reviewed mastered narration is listed separately below. **Publication and remote download verification are pending.** The [planned Release page](https://github.com/rajkundalia/expense-approval-using-jev/releases/tag/jev-evaluation-v1) and download links use the proposed tag `jev-evaluation-v1`. File names and hashes are recorded in the [Release manifest](RELEASE_MANIFEST.json). Source file names below identify privately preserved production evidence. GitHub readers can open the reviewed [selected screenshots](README.md#selected-screenshots).
+The silent evaluation set contains **15 individual videos, eight thematic cuts and one showcase**, using 16 accepted raw scenario recordings. The Phase 6 and Phase 7 exports are independently approved and closed. The independently reviewed mastered narration is listed separately below. All 51 assets are published in [GitHub Release jev-evaluation-v1](https://github.com/rajkundalia/expense-approval-using-jev/releases/tag/jev-evaluation-v1). The download links below were verified without signing in. File names and hashes are recorded in the [Release manifest](RELEASE_MANIFEST.json). Source file names below identify privately preserved production evidence. GitHub readers can open the reviewed [selected screenshots](README.md#selected-screenshots).
 
 ## Finished individual videos
 
-All 15 exports are 1920×1080 H.264/AVC MP4s with a single video track, visible captions and matching WebVTT sidecars. Source times are raw-clip edit points in minutes, seconds and milliseconds. The file links point to the planned GitHub Release and remain pending.
+All 15 exports are 1920×1080 H.264/AVC MP4s with a single video track, visible captions and matching WebVTT sidecars. Source times are raw-clip edit points in minutes, seconds and milliseconds. The file links download assets from the published GitHub Release.
 
-| Video | Planned video download | Raw source ranges | Duration | Codec | Bytes | SHA-256 | Planned captions |
+| Video | Video download | Raw source ranges | Duration | Codec | Bytes | SHA-256 | Captions |
 | --- | --- | --- | ---: | --- | ---: | --- | --- |
 | D01 | [D01_wellness-running-shoes_v01.mp4](https://github.com/rajkundalia/expense-approval-using-jev/releases/download/jev-evaluation-v1/D01_wellness-running-shoes_v01.mp4) | D01 00:01.600–00:03.250, D01 00:11.450–00:13.250, D01 00:19.600–00:22.120 | 00:29.274 | H.264 `avc1.640029` | 3,070,892 | `ecc1103765f776ac1f7e20c0c0d465af65ab8b57a0747a6b85d20a5e3ed0a02e` | [D01_wellness-running-shoes_v01.vtt](https://github.com/rajkundalia/expense-approval-using-jev/releases/download/jev-evaluation-v1/D01_wellness-running-shoes_v01.vtt) |
 | D02 | [D02_wellness-gift-purpose_v01.mp4](https://github.com/rajkundalia/expense-approval-using-jev/releases/download/jev-evaluation-v1/D02_wellness-gift-purpose_v01.mp4) | D02 00:06.580–00:08.830, D02 00:15.950–00:17.650 | 00:25.668 | H.264 `avc1.640029` | 2,124,508 | `6fc1fe2f57f49209fe53658442f4a52158ea6755453b32a819a1707886bceb10` | [D02_wellness-gift-purpose_v01.vtt](https://github.com/rajkundalia/expense-approval-using-jev/releases/download/jev-evaluation-v1/D02_wellness-gift-purpose_v01.vtt) |
@@ -72,9 +72,9 @@ D15's editorial card uses D15-1 and D15-2 from the [sanitized observations](evid
 
 ## Finished thematic videos and showcase
 
-All nine are 1920×1080 video-only H.264 MP4s with visible captions and matching WebVTT. See the [production report and source timecodes](PHASE_7_VIDEO_PRODUCTION_REPORT.md#source-timecodes). The download links remain pending.
+All nine are 1920×1080 video-only H.264 MP4s with visible captions and matching WebVTT. See the [production report and source timecodes](PHASE_7_VIDEO_PRODUCTION_REPORT.md#source-timecodes). The download links point to the published GitHub Release.
 
-| Output | Planned video download | Raw clip ranges | Duration | Codec | Bytes | SHA-256 | Planned WebVTT |
+| Output | Video download | Raw clip ranges | Duration | Codec | Bytes | SHA-256 | WebVTT |
 | --- | --- | --- | ---: | --- | ---: | --- | --- |
 | T01 | [T01_wellness-category-and-purpose_v01.mp4](https://github.com/rajkundalia/expense-approval-using-jev/releases/download/jev-evaluation-v1/T01_wellness-category-and-purpose_v01.mp4) | Screenshot and editorial edit | 00:42.002 | H.264 `avc1.640029` | 2,495,895 | `882c94f14664215a3f500913902aaa2e14ff875c89829aaf361489d233aa87c0` | [T01_wellness-category-and-purpose_v01.vtt](https://github.com/rajkundalia/expense-approval-using-jev/releases/download/jev-evaluation-v1/T01_wellness-category-and-purpose_v01.vtt) |
 | T02 | [T02_device-scope-and-correction_v01.mp4](https://github.com/rajkundalia/expense-approval-using-jev/releases/download/jev-evaluation-v1/T02_device-scope-and-correction_v01.mp4) | D04a 00:15.150–00:17.650, D04b 00:02.180–00:04.600 | 00:49.053 | H.264 `avc1.640029` | 4,184,253 | `1fac0a49880876917375fc65ca2cfbe062deee99f571348e3bead6b4198e5a5e` | [T02_device-scope-and-correction_v01.vtt](https://github.com/rajkundalia/expense-approval-using-jev/releases/download/jev-evaluation-v1/T02_device-scope-and-correction_v01.vtt) |
@@ -108,8 +108,8 @@ The final edition measures **−17.3 LUFS integrated** and **−1.6 dBTP**. The 
 
 | Deliverable | File |
 | --- | --- |
-| Mastered MP4 · pending | [JEV_showcase_narrated_v02.mp4](https://github.com/rajkundalia/expense-approval-using-jev/releases/download/jev-evaluation-v1/JEV_showcase_narrated_v02.mp4) |
-| Narration captions · pending | [WebVTT](https://github.com/rajkundalia/expense-approval-using-jev/releases/download/jev-evaluation-v1/JEV_showcase_narrated_v02.vtt) · [SRT](https://github.com/rajkundalia/expense-approval-using-jev/releases/download/jev-evaluation-v1/JEV_showcase_narrated_v02.srt) |
+| Mastered MP4 | [JEV_showcase_narrated_v02.mp4](https://github.com/rajkundalia/expense-approval-using-jev/releases/download/jev-evaluation-v1/JEV_showcase_narrated_v02.mp4) |
+| Narration captions | [WebVTT](https://github.com/rajkundalia/expense-approval-using-jev/releases/download/jev-evaluation-v1/JEV_showcase_narrated_v02.vtt) · [SRT](https://github.com/rajkundalia/expense-approval-using-jev/releases/download/jev-evaluation-v1/JEV_showcase_narrated_v02.srt) |
 | Final timestamped script | [Narration script](narration/JEV_showcase_narration_v01.md) |
 | Mastering verification and checksums | [v02 production notes](narration/JEV_showcase_narration_production_notes_v02.md) |
 

@@ -2,7 +2,7 @@
 
 Fifteen synthetic demonstrations exercised the reimbursement workflow on application baseline `5f246d963c7fc23ff2ef809fda50df1b3a79692a`. The run produced 23 formal action observations, 14 claims, 18 evidence revisions and 42 of 50 budgeted provider attempts. `PROCESSABLE` means eligible for processing. The demo executes no payments.
 
-Phases 0–7 are independently approved and closed. The mastered narrated showcase passed independent technical review. The Phase 8 publication set is prepared for final independent review. **GitHub publication is pending.**
+Phases 0–7 are independently approved and closed. The mastered narrated showcase passed independent technical review. Phase 8 publication is complete and independently accepted. The videos and captions are available in [GitHub Release jev-evaluation-v1](https://github.com/rajkundalia/expense-approval-using-jev/releases/tag/jev-evaluation-v1).
 
 ## Start here
 
@@ -37,6 +37,6 @@ The sanitized copy retains synthetic inputs, generated provenance IDs and timest
 
 The selected PNGs show the synthetic evaluation workspace and were visually reviewed. The screenshot names and observation IDs provide stable evidence references in a GitHub checkout. The video index uses source IDs and timestamps to identify the preserved captures.
 
-## GitHub Release strategy
+## GitHub Release
 
-The proposed tag is `jev-evaluation-v1`. The [planned Release page](https://github.com/rajkundalia/expense-approval-using-jev/releases/tag/jev-evaluation-v1) and the [tag-specific download links](VIDEO_INDEX.md) are pending publication and remote verification. The [manifest](RELEASE_MANIFEST.json) covers 24 silent MP4s and their WebVTT files, the mastered narrated MP4, and its WebVTT and SRT captions. The videos and caption files belong in the Release assets. [GitHub Release assets](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)
+[GitHub Release jev-evaluation-v1](https://github.com/rajkundalia/expense-approval-using-jev/releases/tag/jev-evaluation-v1) contains all 51 approved assets. The [tag-specific download links](VIDEO_INDEX.md) were verified without signing in. The [manifest](RELEASE_MANIFEST.json) covers 24 silent MP4s and their WebVTT files, the mastered narrated MP4, and its WebVTT and SRT captions. The videos and caption files are attached to the Release. [GitHub Release assets](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)

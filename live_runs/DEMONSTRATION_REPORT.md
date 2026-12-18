@@ -1,6 +1,6 @@
 # JEV Expenses consolidated live evaluation
 
-All **15 demonstration scenarios** completed on the accepted baseline, `5f246d963c7fc23ff2ef809fda50df1b3a79692a`. The run produced **23 formal command observations, 14 persisted claims, 18 evidence revisions, 42 provider attempts and 16 raw scenario recordings**. Seven claims finished `PROCESSABLE`, five `POLICY_RESTRICTION`, one `NEED_INFO` and one `HUMAN_REVIEW`. Phases 0–7 are independently approved and closed. GitHub publication is pending.
+All **15 demonstration scenarios** completed on the accepted baseline, `5f246d963c7fc23ff2ef809fda50df1b3a79692a`. The run produced **23 formal command observations, 14 persisted claims, 18 evidence revisions, 42 provider attempts and 16 raw scenario recordings**. Seven claims finished `PROCESSABLE`, five `POLICY_RESTRICTION`, one `NEED_INFO` and one `HUMAN_REVIEW`. Phases 0–7 are independently approved and closed. The videos and captions are published in [GitHub Release jev-evaluation-v1](https://github.com/rajkundalia/expense-approval-using-jev/releases/tag/jev-evaluation-v1).
 
 ## Objective and method
 

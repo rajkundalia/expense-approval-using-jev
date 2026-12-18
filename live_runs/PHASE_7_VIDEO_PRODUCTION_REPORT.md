@@ -1,6 +1,6 @@
 # Phase 7 thematic videos and showcase
 
-All eight thematic cuts and the consolidated showcase were rendered, verified locally and independently approved. The showcase runs **05:12.726**. Phase 7 is closed. GitHub publication is pending.
+All eight thematic cuts and the consolidated showcase were rendered, verified locally and independently approved. The showcase runs **05:12.726**. Phase 7 is closed. The thematic cuts and silent showcase are published in [GitHub Release jev-evaluation-v1](https://github.com/rajkundalia/expense-approval-using-jev/releases/tag/jev-evaluation-v1).
 
 Accepted application baseline `5f246d963c7fc23ff2ef809fda50df1b3a79692a`. Production used approved footage, checkpoint screenshots and recorded evidence. It used **zero provider attempts**. The accepted total remains **42/50**, with all eight contingency attempts unused.
 
@@ -157,4 +157,4 @@ Times on the left are in the final exports. Raw clip times are in minutes, secon
 | 04:45.015–04:57.011 | Editorial card · Consolidated report, accounting |
 | 04:57.011–05:12.726 | Editorial card · Consolidated report, scope and payment boundary |
 
-These exports are listed in the [Release manifest](RELEASE_MANIFEST.json). The [mastered narrated edition](VIDEO_INDEX.md#mastered-narrated-edition-v02) is also approved for inclusion. Publication and remote link verification remain pending.
+These exports are listed in the [Release manifest](RELEASE_MANIFEST.json). The [mastered narrated edition](VIDEO_INDEX.md#mastered-narrated-edition-v02) is included in the same Release. All Release download links were verified.
