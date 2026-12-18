@@ -9,7 +9,7 @@ Phases 0–7 are independently approved and closed. The mastered narrated showca
 | Read | Contents |
 | --- | --- |
 | [Consolidated evaluation report](DEMONSTRATION_REPORT.md) | Method, planned and observed outcomes, model measurements, financial and lifecycle checks, limitations and cumulative accounting. |
-| [Approved evaluation plan](EVALUATION_PLAN.md) | Original expectations and synthetic inputs, including employee IDs, invoices, amounts and scripted responses. Its pending language describes the state when the plan was written. |
+| [Approved evaluation plan](EVALUATION_PLAN.md) | Historical expectations and synthetic inputs for the completed run, including employee IDs, invoices, amounts and scripted responses. |
 | [Sanitized observations](evidence/observations.sanitized.jsonl) | One JSON object per formal action with synthetic evidence, model results, financial and lifecycle witnesses, receipt status, provider counts and provenance. Join records using `scenario_id` and `observation_id`. |
 | [Progress](EVALUATION_PROGRESS.md) | Current phase status and per-scenario provider attempts. |
 | [Video index](VIDEO_INDEX.md) | Fifteen individual videos, eight thematic videos, a 05:12.726 silent showcase and its mastered narrated edition. |
@@ -39,4 +39,4 @@ The selected PNGs show the synthetic evaluation workspace and were visually revi
 
 ## GitHub Release
 
-[GitHub Release jev-evaluation-v1](https://github.com/rajkundalia/expense-approval-using-jev/releases/tag/jev-evaluation-v1) contains all 51 approved assets. The [tag-specific download links](VIDEO_INDEX.md) were verified without signing in. The [manifest](RELEASE_MANIFEST.json) covers 24 silent MP4s and their WebVTT files, the mastered narrated MP4, and its WebVTT and SRT captions. The videos and caption files are attached to the Release. [GitHub Release assets](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)
+[GitHub Release jev-evaluation-v1](https://github.com/rajkundalia/expense-approval-using-jev/releases/tag/jev-evaluation-v1) contains all 51 approved assets. The [tag-specific download links](VIDEO_INDEX.md) were verified without signing in. The [manifest](RELEASE_MANIFEST.json) covers 24 silent MP4s and their WebVTT files, the mastered narrated MP4, and its WebVTT and SRT captions. [Download the mastered narrated showcase](https://github.com/rajkundalia/expense-approval-using-jev/releases/download/jev-evaluation-v1/JEV_showcase_narrated_v02.mp4).

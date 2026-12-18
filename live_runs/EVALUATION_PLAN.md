@@ -1,5 +1,7 @@
 # Formal live evaluation plan
 
+**Historical plan.** All 15 scenarios have since been completed. See the [consolidated evaluation report](DEMONSTRATION_REPORT.md) and the [verified Release downloads](VIDEO_INDEX.md).
+
 Baseline `5f246d963c7fc23ff2ef809fda50df1b3a79692a`. All scenarios are pending. Follow the [working specification](../JEV_EXPENSE_AUDIT_WORKING_SPEC.md) §§2–9 and the current UI. The model is `typesafe/jev-1.14-20261014` through OpenRouter, SDK 0.7.5, confidence ≥0.70 and top-two margin ≥0.30.
 
 ## Common execution and evidence
