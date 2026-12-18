@@ -1,0 +1,263 @@
+{
+  "schema_version": 1,
+  "application_baseline": "5f246d963c7fc23ff2ef809fda50df1b3a79692a",
+  "asset_count": 51,
+  "total_bytes": 121490681,
+  "assets": [
+    {
+      "filename": "D01_wellness-running-shoes_v01.mp4",
+      "bytes": 3070892,
+      "sha256": "ecc1103765f776ac1f7e20c0c0d465af65ab8b57a0747a6b85d20a5e3ed0a02e"
+    },
+    {
+      "filename": "D01_wellness-running-shoes_v01.vtt",
+      "bytes": 558,
+      "sha256": "1abe087c8e323ff238f50cad5f87f678147cce634d149fef21070b00d4eee806"
+    },
+    {
+      "filename": "D02_wellness-gift-purpose_v01.mp4",
+      "bytes": 2124508,
+      "sha256": "6fc1fe2f57f49209fe53658442f4a52158ea6755453b32a819a1707886bceb10"
+    },
+    {
+      "filename": "D02_wellness-gift-purpose_v01.vtt",
+      "bytes": 455,
+      "sha256": "8fc12df9de0d2d82c3f29f9455a0bc5c4a49b249d2ab4a58a6929b54c6be2b70"
+    },
+    {
+      "filename": "D03_personal-smartphone_v01.mp4",
+      "bytes": 2516874,
+      "sha256": "cb6aae57415b11e83bffe546185829e095eaa5c31024e11063e50dd29aff5b79"
+    },
+    {
+      "filename": "D03_personal-smartphone_v01.vtt",
+      "bytes": 443,
+      "sha256": "1d4bb99e317128f7a56b3593ad6f34a68f9d6cd62476b2232957d56f1737ab09"
+    },
+    {
+      "filename": "D04_fitness-watch-category-correction_v01.mp4",
+      "bytes": 4142223,
+      "sha256": "c77d35210e3a4f49c36e80724f5714152a886e4847a0f7d357074b372875c5fb"
+    },
+    {
+      "filename": "D04_fitness-watch-category-correction_v01.vtt",
+      "bytes": 682,
+      "sha256": "c74d41fb10011e83809b494cb2ab0f0ec111f4fda4897e4b6231a43b2a2231fb"
+    },
+    {
+      "filename": "D05_uncovered-tablet_v01.mp4",
+      "bytes": 1882780,
+      "sha256": "11fa8332ad417d003f72d84d4acef76c5a87e134306abb2fcaeb215203545abd"
+    },
+    {
+      "filename": "D05_uncovered-tablet_v01.vtt",
+      "bytes": 423,
+      "sha256": "960385de22262eb09f28dc9e42dc264c96cae32c3a3d0ce50f2baaae28d961ea"
+    },
+    {
+      "filename": "D06_business-travel-clarification_v01.mp4",
+      "bytes": 3583770,
+      "sha256": "0c6106cf5fa161693c7e96cea9ff7a1f35b1c82139bf37de75aea56e849e5b30"
+    },
+    {
+      "filename": "D06_business-travel-clarification_v01.vtt",
+      "bytes": 589,
+      "sha256": "744b67357bf7710ce88d83bd4851d3d058601d95313ca2579a423d6a69423f6d"
+    },
+    {
+      "filename": "D07_partial-answer-follow-up_v01.mp4",
+      "bytes": 2855492,
+      "sha256": "b22771c60109a81d608ca339e7e9b27500b98c17dde73148d9f999fe4d7c751c"
+    },
+    {
+      "filename": "D07_partial-answer-follow-up_v01.vtt",
+      "bytes": 461,
+      "sha256": "9ea07eaf18ef9a9e1f8be9f8cabe18f4c8ccb2e6581174a7deab3b281183cc50"
+    },
+    {
+      "filename": "D08_clarification-ineligible-purpose_v01.mp4",
+      "bytes": 3110719,
+      "sha256": "738ebc94050b35a917a70fad3f272a132adbffee601c13c2ba8f931eea32932b"
+    },
+    {
+      "filename": "D08_clarification-ineligible-purpose_v01.vtt",
+      "bytes": 505,
+      "sha256": "2daf57133996c8538a1102aa47f2cb51045e6f00dea85416ee914881e275d5ac"
+    },
+    {
+      "filename": "D09_mobile-service-free-streaming_v01.mp4",
+      "bytes": 3022598,
+      "sha256": "9e494827a9e03e2980940a50f1be08228daffe46b19050b10cc06849216be1d8"
+    },
+    {
+      "filename": "D09_mobile-service-free-streaming_v01.vtt",
+      "bytes": 477,
+      "sha256": "63055840e51b53fd5f25291cdeb7b6e0eb854d344ea5173703ae467584f28c51"
+    },
+    {
+      "filename": "D10_inseparable-bundle-review_v01.mp4",
+      "bytes": 2888652,
+      "sha256": "0a5427e1b283cdeb22062e6a654338618b90788187a8bae0e58ad8a4a89380dc"
+    },
+    {
+      "filename": "D10_inseparable-bundle-review_v01.vtt",
+      "bytes": 575,
+      "sha256": "7ea00a4d81723c3de7a0c9c6c170a49188fcaa0ee16a9e431a3bd62bd8d31cd1"
+    },
+    {
+      "filename": "D11_allowance-precheck_v01.mp4",
+      "bytes": 2353298,
+      "sha256": "612eccacb8cc6d3c9353246a2f6f7c7847558c7723dd7c9c8657b0ff4d65240c"
+    },
+    {
+      "filename": "D11_allowance-precheck_v01.vtt",
+      "bytes": 388,
+      "sha256": "8306fb9bd72e6f55982ff03799251a333896e2ea57d127019cf3ba96ce26c0c0"
+    },
+    {
+      "filename": "D12_historical-allowance-balance_v01.mp4",
+      "bytes": 3686772,
+      "sha256": "6c7809c4df7b7e1c2f30ae8b94700dcda3fe36173488cb206425b762be69200e"
+    },
+    {
+      "filename": "D12_historical-allowance-balance_v01.vtt",
+      "bytes": 778,
+      "sha256": "9545c312bcb7577a6f4726dc9106c27934d9ed76addc7f228c6f050799bd128d"
+    },
+    {
+      "filename": "D13_duplicate-invoice-guard_v01.mp4",
+      "bytes": 1862633,
+      "sha256": "99169e17c9c2854943105797b07ad05e22cf4bc3ea9293244fa4906c2917db22"
+    },
+    {
+      "filename": "D13_duplicate-invoice-guard_v01.vtt",
+      "bytes": 380,
+      "sha256": "da9cc998eb61da9bf7c3df8c35cbaf10992dcc9b418fe493db91d0560148a409"
+    },
+    {
+      "filename": "D14_invoice-item-amount-validation_v01.mp4",
+      "bytes": 2226376,
+      "sha256": "f2d16ee4147bd28a45a97873c307d119730b6052878b34f012b8b16f7efa85c3"
+    },
+    {
+      "filename": "D14_invoice-item-amount-validation_v01.vtt",
+      "bytes": 424,
+      "sha256": "50c88abad49e7720d83b310c1f33008cefefb01b9b1113eec9550f87b11c3c03"
+    },
+    {
+      "filename": "D15_finalized-claim-guards_v01.mp4",
+      "bytes": 2575531,
+      "sha256": "7155d95c62a67960a3f45f372e15b5b4839aa1bb9ec188dfcf1b3c38721d06de"
+    },
+    {
+      "filename": "D15_finalized-claim-guards_v01.vtt",
+      "bytes": 414,
+      "sha256": "598f5f3694d6c54915dad641fd2d0f6dfe6c8798f6167c71fd3a061245ec433f"
+    },
+    {
+      "filename": "T01_wellness-category-and-purpose_v01.mp4",
+      "bytes": 2495895,
+      "sha256": "882c94f14664215a3f500913902aaa2e14ff875c89829aaf361489d233aa87c0"
+    },
+    {
+      "filename": "T01_wellness-category-and-purpose_v01.vtt",
+      "bytes": 547,
+      "sha256": "8f253208d5dbff2de5b3abc0c9c9738e264fe9d0594dd2d1e75dc73e37d8ffe5"
+    },
+    {
+      "filename": "T02_device-scope-and-correction_v01.mp4",
+      "bytes": 4184253,
+      "sha256": "1fac0a49880876917375fc65ca2cfbe062deee99f571348e3bead6b4198e5a5e"
+    },
+    {
+      "filename": "T02_device-scope-and-correction_v01.vtt",
+      "bytes": 637,
+      "sha256": "265b4f5f5243cae3f37870ae51eda815b8e028ec0d5e2c0b150a79382977b3ca"
+    },
+    {
+      "filename": "T03_business-travel-clarification_v01.mp4",
+      "bytes": 3502424,
+      "sha256": "b7a90f2b9c2669b4e7283a1597a13773c62d7f9bec7f41e05ff6e3bde3abe81e"
+    },
+    {
+      "filename": "T03_business-travel-clarification_v01.vtt",
+      "bytes": 570,
+      "sha256": "c10d25522be5205a6f71abf05a47791b1eb30c69a9ee512dd376727c7aa35531"
+    },
+    {
+      "filename": "T04_completeness-and-eligibility_v01.mp4",
+      "bytes": 4747097,
+      "sha256": "a4e466ee61c518dc0adf3027a1194cd6ebbf68f9acd7bae6aeee189686794ae0"
+    },
+    {
+      "filename": "T04_completeness-and-eligibility_v01.vtt",
+      "bytes": 775,
+      "sha256": "bb96fb8cb96afe285a932665961a6604440b5cae71972ab5f8a5865f7dba4d68"
+    },
+    {
+      "filename": "T05_complimentary-benefits-and-bundles_v01.mp4",
+      "bytes": 3705423,
+      "sha256": "c18fb4d02ce4dd2c203bfc78627bb338086d645b2a999f349c8d4fb0a67ee6b6"
+    },
+    {
+      "filename": "T05_complimentary-benefits-and-bundles_v01.vtt",
+      "bytes": 677,
+      "sha256": "d99a3b08aab74a7474aeab7c89faa9d1cffc914861db3842a61d1a78358f5029"
+    },
+    {
+      "filename": "T06_allowance-and-recorded-history_v01.mp4",
+      "bytes": 4418402,
+      "sha256": "658942461bbae6953894378daa65813c447f5eeba86d4e9277ed868ec87b63cb"
+    },
+    {
+      "filename": "T06_allowance-and-recorded-history_v01.vtt",
+      "bytes": 772,
+      "sha256": "a99cb9a96bf4058800d69b1f5097e3c4cc403473feb27a8a9bbfdaf3917e5003"
+    },
+    {
+      "filename": "T07_duplicate-and-amount-validation_v01.mp4",
+      "bytes": 2500048,
+      "sha256": "2f3abf0a9678d863cc8f8e58a0e6c01fe689a9ca37e2eda4b5f1a0949c28a468"
+    },
+    {
+      "filename": "T07_duplicate-and-amount-validation_v01.vtt",
+      "bytes": 440,
+      "sha256": "2ccc73eab381cbf9a72a17d15701d7856268951c099516b358ec855d9dec720a"
+    },
+    {
+      "filename": "T08_finalized-claim-lifecycle_v01.mp4",
+      "bytes": 2773925,
+      "sha256": "c8db2d7047d12e9521ff45e6be32d51de6ac039eeeb0331c4e5c4a50b54f994f"
+    },
+    {
+      "filename": "T08_finalized-claim-lifecycle_v01.vtt",
+      "bytes": 454,
+      "sha256": "f9fb03ca16a2a760700d0872780b05cdfb34a2abe718b3dc2823d80b345c77e7"
+    },
+    {
+      "filename": "JEV_showcase_v01.mp4",
+      "bytes": 23619463,
+      "sha256": "5df09ec4ba43759ba242647f656500cb740ab957df09fa5064e1ce60684f1bba"
+    },
+    {
+      "filename": "JEV_showcase_v01.vtt",
+      "bytes": 3814,
+      "sha256": "93e6afe9c14f7f78f9692a01422cc55202e23d54dfc7ddd67ca3d6adf004db4d"
+    },
+    {
+      "filename": "JEV_showcase_narrated_v02.mp4",
+      "bytes": 27611792,
+      "sha256": "3368eb6c1322aa15e3a9cd939b4d17d69a46b50f3fc221898f68dcf064adbc43"
+    },
+    {
+      "filename": "JEV_showcase_narrated_v02.vtt",
+      "bytes": 6532,
+      "sha256": "8cef98948710005f0670bfd4980a0c46bcf82700f18e12635ce02da603d50c8a"
+    },
+    {
+      "filename": "JEV_showcase_narrated_v02.srt",
+      "bytes": 6071,
+      "sha256": "d1f54056a4f064ea080c8a005350bb098ba8a45b6db14596d85e0e6089954b37"
+    }
+  ]
+}
